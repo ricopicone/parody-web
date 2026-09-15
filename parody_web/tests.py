@@ -1543,14 +1543,95 @@ class BoxedEnvironmentTests(TestCase):
             {"id": "def:a", "type": "definition"}])
         self.assertIn('<div class="env-head">'
                       '<span class="env-num">Theorem 1.1</span></div>', out)
+        # definitions and theorems SHARE a counter, as print's thmctr does
         self.assertIn('<div class="env-head">'
-                      '<span class="env-num">Definition 1.1</span></div>', out)
+                      '<span class="env-num">Definition 1.2</span></div>', out)
         # the header agrees with the cross-ref label, which is the whole point
         self.assertEqual(targets["thm:a"]["label"], "Theorem 1.1")
         # the dead Tailwind header is gone; the body survives untouched
         self.assertNotIn("<h3", out)
         self.assertNotIn("<section", out)
         self.assertIn("<p>Body of thm:a.</p>", out)
+
+    def test_theorem_like_envs_share_one_counter_as_print_does(self):
+        # Every print profile steps ONE thmctr for definition, theorem, lemma,
+        # corollary and proposition, so the web read "Definition 1.1" where
+        # the PDF read "Definition 1.2". Comments are not theorem-like (print
+        # never numbers them) and keep their own series; so do solutions'
+        # S-numbers, which share among themselves the same way.
+        types = ["definition", "theorem", "lemma", "definition",
+                 "corollary", "proposition", "comment"]
+        anchors = [{"id": f"x{i}", "type": t} for i, t in enumerate(types)]
+        anchors.append({"id": "s0", "type": "theorem", "solution": "p1"})
+        anchors.append({"id": "s1", "type": "definition", "solution": "p1"})
+        _, targets = self.render("", anchors)
+        self.assertEqual(
+            [targets[f"x{i}"]["label"] for i in range(len(types))],
+            ["Definition 1.1", "Theorem 1.2", "Lemma 1.3", "Definition 1.4",
+             "Corollary 1.5", "Proposition 1.6", "Comment 1.1"])
+        self.assertEqual(targets["s0"]["label"], "Theorem S1.1")
+        self.assertEqual(targets["s1"]["label"], "Definition S1.2")
+
+    EXAMPLE_HTML = (
+        '<div{idattr}\n'
+        'class="example numbered-environment rounded border border-amber-400'
+        ' shadow-md my-4 bg-white scroll-mt-20"\n'
+        'data-env-type="example">\n'
+        '<section\n'
+        'class="px-4 py-2 border-b border-amber-400 bg-amber-50 rounded-t">\n'
+        '<h3 class="text-lg font-semibold text-amber-900">Example</h3>\n'
+        '</section>\n'
+        '<div class="px-4 py-3 text-sm text-gray-700">\n'
+        '<p>An example.</p>\n'
+        '</div>\n'
+        '</div>\n'
+    )
+
+    def idless(self, env):
+        return self.ENV_HTML.format(id="", env=env, title=env.title()).replace(
+            '<div id=""\n', '<div\n', 1)
+
+    def test_idless_definition_is_numbered_and_counted_as_print_counts_it(self):
+        # A bare `::: definition` has no id, so the build gives it no anchor —
+        # but print steps thmctr for it all the same. Counting anchors left it
+        # unnumbered and put every later theorem one behind the PDF (Thevenin
+        # read "Theorem 1.9" on the web and "Theorem 1.11" in print).
+        html = (self.ENV_HTML.format(id="def:a", env="definition",
+                                     title="Definition")
+                + self.idless("definition")
+                + self.ENV_HTML.format(id="thm:b", env="theorem",
+                                       title="Theorem"))
+        out, targets = self.render(html, [
+            {"id": "def:a", "type": "definition"},
+            {"id": "thm:b", "type": "theorem"}])
+        heads = re.findall(r'<span class="env-num">([^<]*)</span>', out)
+        self.assertEqual(heads, ["Definition 1.1", "Definition 1.2",
+                                 "Theorem 1.3"])
+        self.assertEqual(targets["thm:b"]["label"], "Theorem 1.3")
+
+    def test_idless_example_is_labelled_and_counted(self):
+        # `::: {.example}` with neither #id nor h= reaches the page with no id:
+        # it had no label, and the next example took its number.
+        html = (self.EXAMPLE_HTML.format(idattr="")
+                + self.EXAMPLE_HTML.format(idattr=' id="ex:b"')
+                + self.EXAMPLE_HTML.format(idattr=""))
+        out, targets = self.render(html, [{"id": "ex:b", "type": "example"}])
+        self.assertEqual(
+            re.findall(r'<div class="example-label">([^<]*)</div>', out),
+            ["Example 1.1", "Example 1.2", "Example 1.3"])
+        self.assertEqual(targets["ex:b"]["label"], "Example 1.2")
+        self.assertNotIn("<h3", out)
+
+    def test_box_whose_id_the_build_did_not_anchor_still_counts(self):
+        # An example whose id the build's prefix scan read as something else
+        # (id="eq:…") has no example anchor; print numbers the box regardless.
+        html = (self.EXAMPLE_HTML.format(idattr=' id="eq:looks-like-eq"')
+                + self.EXAMPLE_HTML.format(idattr=' id="ex:b"'))
+        out, targets = self.render(html, [{"id": "ex:b", "type": "example"}])
+        self.assertEqual(
+            re.findall(r'<div class="example-label">([^<]*)</div>', out),
+            ["Example 1.1", "Example 1.2"])
+        self.assertEqual(targets["ex:b"]["label"], "Example 1.2")
 
     def test_author_title_survives_beside_the_number(self):
         html = self.ENV_HTML.format(id="cmt:a", env="comment",
@@ -1561,15 +1642,24 @@ class BoxedEnvironmentTests(TestCase):
                       '<span class="env-title">Designing Cost Functions</span>'
                       '</div>', out)
 
-    def test_unnumbered_environment_keeps_the_type_word_as_its_label(self):
-        # A definition written without an #id is never referenced and so never
-        # numbered. filter.lua's default <h3>Definition</h3> is then the only
-        # label the box has: promote it rather than drop it, or the box draws
-        # with no header at all.
+    def test_idless_definition_takes_its_number_not_the_type_word(self):
+        # A definition written without an #id is never referenced, but print
+        # numbers it all the same (task #741) — so it shows its number, not the
+        # bare type word it used to. An empty id="" is no id.
         html = self.ENV_HTML.format(id="", env="definition", title="Definition")
         out, _ = self.render(html, [])
         self.assertIn('<div class="env-head">'
-                      '<span class="env-num">Definition</span></div>', out)
+                      '<span class="env-num">Definition 1.1</span></div>', out)
+
+    def test_unnumbered_environment_keeps_the_type_word_as_its_label(self):
+        # A comment written without an #id is never numbered (print does not
+        # number comments at all). filter.lua's default <h3>Comment</h3> is
+        # then the only label the box has: promote it rather than drop it, or
+        # the box draws with no header at all.
+        html = self.ENV_HTML.format(id="", env="comment", title="Comment")
+        out, _ = self.render(html, [])
+        self.assertIn('<div class="env-head">'
+                      '<span class="env-num">Comment</span></div>', out)
 
     def test_infobox_shows_its_title_and_is_never_numbered(self):
         # infoboxes are cross-referenced by title, not by number (numbering.py's

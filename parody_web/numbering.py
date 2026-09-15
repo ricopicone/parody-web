@@ -524,9 +524,17 @@ _TYPE_LABELS = {
     "definition": "Definition", "comment": "Comment",
     "listing": "Listing", "algorithm": "Algorithm",
     # theorem's siblings, boxed in print all along and on the web since
-    # parody 0.52 — each on its own counter, as amsthm gives them
+    # parody 0.52 — sharing one counter with it (see _COUNTER_KEY)
     "lemma": "Lemma", "corollary": "Corollary", "proposition": "Proposition",
 }
+
+#: Types that step one shared counter rather than their own. Every print
+#: profile numbers definition/theorem/lemma/corollary/proposition on ONE
+#: \newcounter{thmctr}, so "Theorem 1.2" follows "Definition 1.1" — the web
+#: used a counter per type and disagreed with the PDF (task #741). Comments
+#: are not in the set: print never numbers them.
+_COUNTER_KEY = dict.fromkeys(
+    ("definition", "theorem", "lemma", "corollary", "proposition"), "thmctr")
 
 #: Boxed environments that show their number in the box's own header rather
 #: than only in the cross-refs pointing at it (see _rewrite_env_boxes).
@@ -791,16 +799,28 @@ _ENV_BOX_RE = re.compile(
 _ENV_TYPE_RE = re.compile(r'\bdata-env-type="([^"]*)"')
 _ENV_ID_RE = re.compile(r'\bid="([^"]*)"')
 
+#: Every box print numbers: the theorem-like family (one shared thmctr) and
+#: examples (examplectr). Matched on the rendered html rather than the anchors
+#: because print steps its counter for EVERY box, while the build anchors only
+#: a box that carries an id — a bare `::: definition` has none (task #741).
+#: An example is also recognised by its class alone, as _label_example_box
+#: recognises it, so the two never disagree about which boxes exist.
+_NUMBERED_BOX_RE = re.compile(
+    r'<div\b(?=[^>]*(?:\bdata-env-type="(definition|theorem|lemma|corollary'
+    r'|proposition|example)"|\bclass="(?:[^"]*\s)?(example)(?:\s[^"]*)?"))'
+    r'[^>]*>')
 
-def _rewrite_env_boxes(html, caps):
+
+def _rewrite_env_boxes(html, caps, unlabelled=()):
     """Give each boxed environment a semantic header the site can style.
 
     `caps` maps a box's id to the label its cross-refs use ("Theorem 4.1"), so
     the header agrees with the link that brought the reader there — before this
     the box read a bare "Theorem" while the reference said "Theorem 4.1". A box
     absent from `caps` simply gets no number: infoboxes are referenced by title
-    and never numbered, and an environment written without an #id has nothing
-    to reference and so never got a number to show.
+    and never numbered, nor is a comment without an #id. A theorem-like box
+    without an #id is still numbered, as print numbers it: `unlabelled` holds
+    those labels in box order, and each id-less box takes the next one.
 
     filter.lua defaults the header to the environment's own name when the
     author set no title=, so a title equal to the type word is that default and
@@ -808,18 +828,22 @@ def _rewrite_env_boxes(html, caps):
     neither (an untitled infobox) loses the header rather than drawing an empty
     band.
     """
+    pending = list(unlabelled)
+
     def rep(mo):
         open_tag = mo.group("open")
         m = _ENV_TYPE_RE.search(open_tag)
         env = m.group(1) if m else "infobox"
         m = _ENV_ID_RE.search(open_tag)
-        label = caps.get(m.group(1)) if m else None
+        label = caps.get(m.group(1)) if m and m.group(1) else None
+        if not (m and m.group(1)) and env in _COUNTER_KEY and pending:
+            label = pending.pop(0)
         title = re.sub(r"\s+", " ", mo.group("title") or "").strip()
         if title.casefold() == env.casefold():
             # filter.lua's default header: the environment's own name. It is
-            # redundant beside a number, but where there is none (a definition
-            # written without an #id is never referenced and so never numbered)
-            # it is the only label the box has — promote it to one.
+            # redundant beside a number, but where there is none (a comment
+            # written without an #id is never numbered) it is the only label
+            # the box has — promote it to one.
             label, title = label or title, ""
         head = ""
         if label:
@@ -847,6 +871,11 @@ def _label_example_box(html, eid, label):
         r'(?:\s*<section\b[^>]*>\s*<h3\b[^>]*>(?P<title>.*?)</h3>\s*</section>)?',
         re.S)
 
+    return pat.sub(_example_label(label), html, count=1)
+
+
+def _example_label(label):
+    """The substitution that swaps an example's header band for its label."""
     def rep(mo):
         title = re.sub(r"\s+", " ", mo.group("title") or "").strip()
         # filter.lua defaults the header to the literal "Example"; that is the
@@ -855,8 +884,33 @@ def _label_example_box(html, eid, label):
                  if title and title.casefold() != "example" else "")
         return (mo.group("open")
                 + f'<div class="example-label">{label}{extra}</div>')
+    return rep
 
-    return pat.sub(rep, html, count=1)
+
+# An example box with no id: neither #id nor h= reached filter.lua, which
+# makes the id from one or the other. An empty id="" is no id, as the
+# numbering pass counts it.
+_IDLESS_EXAMPLE_RE = re.compile(
+    r'(?P<open><div\b(?=[^>]*\bclass="(?:[^"]*\s)?example(?:\s[^"]*)?")'
+    r'(?![^>]*\bid="[^"])[^>]*>)'
+    r'(?:\s*<section\b[^>]*>\s*<h3\b[^>]*>(?P<title>.*?)</h3>\s*</section>)?',
+    re.S)
+
+
+def _label_idless_example_boxes(html, labels):
+    """Label the examples that have no id, in box order, one label each.
+
+    Print numbers them like any other example, so they take their place in the
+    series; they can't be addressed by id, so they go by position — which is
+    why it is one pass, since a labelled box is still id-less and would match
+    again.
+    """
+    pending = list(labels)
+
+    def rep(mo):
+        return _example_label(pending.pop(0))(mo) if pending else mo.group(0)
+
+    return _IDLESS_EXAMPLE_RE.sub(rep, html)
 
 
 def _roman(n):
@@ -1265,6 +1319,8 @@ def number_artifact(data, references=None, edition_query=""):
     problem_caps = {}     # per-section: exercise div-id -> (label, is_lab, is_starred)
     sol_caps = {}         # (section slug, exercise id) -> {"fig"/"tbl"/"eq": …}
     env_caps = {}         # per-section: boxed-env div-id -> "Theorem 4.1"
+    env_seq = {}          # per-section: labels of id-less theorem-like boxes, in order
+    example_seq = {}      # per-section: numbers of id-less examples, in order
     # chapter_start: the number the first (non-appendix) chapter takes. The
     # artifact omits it at the default of 1; RTC sets 0 ("Chapter 0").
     # _chapter_label pre-increments "arabic", so seed it one below the start.
@@ -1409,6 +1465,32 @@ def number_artifact(data, references=None, edition_query=""):
             subeq_subids = {sid for subs in subeq_children.values()
                             for sid, _ in subs}
 
+            # Theorem-like boxes and examples are numbered from their BOXES, in
+            # document order, because that is what print counts: it steps
+            # thmctr/examplectr for every box, while the build anchors only a
+            # box with an id. Counting anchors left a bare `::: definition`
+            # unnumbered AND moved every later number off the PDF's (task
+            # #741). The anchor loop below looks these numbers up.
+            box_nums = {}
+            for bmo in _NUMBERED_BOX_RE.finditer(sec.get("html") or ""):
+                bt = bmo.group(1) or bmo.group(2)
+                bkey = _COUNTER_KEY.get(bt, bt)
+                type_counters[bkey] = type_counters.get(bkey, 0) + 1
+                bnum = f"{cnum}.{type_counters[bkey]}"
+                bid = _ENV_ID_RE.search(bmo.group(0))
+                if bid and bid.group(1):
+                    box_nums[bid.group(1)] = bnum
+                    if bt == "example":
+                        example_caps.setdefault(sec["slug"], {})[bid.group(1)] = bnum
+                    else:
+                        env_caps.setdefault(sec["slug"], {})[bid.group(1)] = \
+                            f"{_TYPE_LABELS[bt]} {bnum}"
+                elif bt == "example":
+                    example_seq.setdefault(sec["slug"], []).append(bnum)
+                else:
+                    env_seq.setdefault(sec["slug"], []).append(
+                        f"{_TYPE_LABELS[bt]} {bnum}")
+
             # non-heading targets (figures, tables, equations, exercises, …),
             # numbered per chapter per type in anchor (document) order. The
             # registry keys on both id (fig:…/tbl:…) and 2-char hash (exercises).
@@ -1462,8 +1544,9 @@ def number_artifact(data, references=None, edition_query=""):
                     # ships has the solutions stripped out — so every reference to
                     # one rendered as its raw key, including the references from
                     # inside other solutions, which is where most of them are.
-                    sol_counters[t] = sol_counters.get(t, 0) + 1
-                    snum = f"S{cnum}.{sol_counters[t]}"
+                    ckey = _COUNTER_KEY.get(t, t)
+                    sol_counters[ckey] = sol_counters.get(ckey, 0) + 1
+                    snum = f"S{cnum}.{sol_counters[ckey]}"
                     sdisp = f"({snum})" if t == "equation" else snum
                     sol_url = (f"/{ch['slug']}/{sec['slug']}/solutions/"
                                f"{a['solution']}/{edition_query}")
@@ -1484,8 +1567,14 @@ def number_artifact(data, references=None, edition_query=""):
                         elif t == "equation":
                             caps["eq"][a["id"]] = snum
                     continue
-                type_counters[t] = type_counters.get(t, 0) + 1
-                num = f"{cnum}.{type_counters[t]}"
+                boxed = next((k for k in (a.get("id"), a.get("hash"))
+                              if k and k in box_nums), None)
+                if (t in _COUNTER_KEY or t == "example") and boxed:
+                    num = box_nums[boxed]  # counted from its box, above
+                else:
+                    ckey = _COUNTER_KEY.get(t, t)
+                    type_counters[ckey] = type_counters.get(ckey, 0) + 1
+                    num = f"{cnum}.{type_counters[ckey]}"
                 # equations are referenced with the number in parentheses,
                 # matching cleveref's print convention: "equation (3.2)".
                 num_disp = f"({num})" if t == "equation" else num
@@ -1695,6 +1784,8 @@ def number_artifact(data, references=None, edition_query=""):
             # title.
             for eid, enum in example_caps.get(sec["slug"], {}).items():
                 html = _label_example_box(html, eid, f"Example {enum}")
+            html = _label_idless_example_boxes(
+                html, [f"Example {n}" for n in example_seq.get(sec["slug"], [])])
 
             # exercises/lab problems: rewrite the filter's Tailwind box into the
             # web's run-in "Problem N.n" heading (see _rewrite_exercise_box).
@@ -1707,7 +1798,8 @@ def number_artifact(data, references=None, edition_query=""):
             # and any later addition): a semantic header content.css can draw.
             # Runs unconditionally — an untitled, unnumbered infobox still needs
             # its empty Tailwind header band removed.
-            html = _rewrite_env_boxes(html, env_caps.get(sec["slug"], {}))
+            html = _rewrite_env_boxes(html, env_caps.get(sec["slug"], {}),
+                                      env_seq.get(sec["slug"], []))
 
             # subequations groups: \tag every row "N a", "N b", … then stash the
             # whole <div> behind a placeholder so the single/multi-label tagger
