@@ -2201,7 +2201,7 @@ wheels = [
 
 [[package]]
 name = "parody-web"
-version = "0.109.4"
+version = "0.110.0"
 source = { editable = "." }
 dependencies = [
     { name = "django" },
