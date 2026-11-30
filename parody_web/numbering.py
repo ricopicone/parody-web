@@ -948,10 +948,11 @@ class _FloatScan(HTMLParser):
         # marks a float whatever its prefix (the maths notes anchor a bare
         # <img id="cummerbund_1">), so it counts where it stands on the page.
         self._anchored = anchored or {}
-        self._starts = [0]
-        for i, ch in enumerate(html):
-            if ch == "\n":
-                self._starts.append(i + 1)
+        self._starts = [0] + [m.end() for m in re.finditer("\n", html)]
+        # An id is counted once. rtc keeps a web-only copy of a float (a
+        # {=markdown} block print drops) beside it under the same id; counting
+        # both put every later number one ahead of the PDF.
+        self._seen = set()
         self.floats = []
         self._cur = None          # the float being read
         self._tag = None          # its element name, and how deep in it we are
@@ -966,7 +967,24 @@ class _FloatScan(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        if self._cur is not None and self._cur.get("pending"):
+            # A table is a float only if it opens with its caption (an
+            # id-less one): otherwise it is a layout grid, and what it holds
+            # is read as if it were not there.
+            if tag == "caption":
+                self._cur["pending"] = False
+            else:
+                self._cur, self._tag = None, None
         if self._cur is not None:
+            inner = a.get("id") or None
+            if inner and inner not in self._seen and (
+                    inner in self._anchored or inner.split(":")[0] in ("fig", "tbl")):
+                # kept in case this float turns out not to be one (no id, no
+                # caption): then what it holds counts where it stands
+                self._cur["inner"].append(
+                    {"kind": self._anchored.get(inner) or (
+                        "table" if inner.startswith("tbl:") else "figure"),
+                     "id": inner, "cap_at": None, "text": ""})
             if tag == self._tag and tag not in _VOID_TAGS:
                 self._depth += 1
             cap = "figcaption" if self._tag == "figure" else "caption"
@@ -976,7 +994,9 @@ class _FloatScan(HTMLParser):
             return
         fid = a.get("id") or None
         classes = (a.get("class") or "").split()
-        if tag == "figure":
+        if fid in self._seen:
+            kind = None           # the second element under an id: swallowed
+        elif tag == "figure":
             if _is_algorithm(fid):
                 kind = None
             elif (fid and fid.startswith("tbl:")) or "subtables" in classes:
@@ -993,7 +1013,10 @@ class _FloatScan(HTMLParser):
             kind = "table"
         else:
             return
-        self._cur = {"kind": kind, "id": fid, "cap_at": None, "text": ""}
+        if fid:
+            self._seen.add(fid)
+        self._cur = {"kind": kind, "id": fid, "cap_at": None, "text": "",
+                     "inner": [], "pending": tag == "table" and not fid}
         if tag in _VOID_TAGS:
             self._finish()
         else:
@@ -1030,6 +1053,11 @@ class _FloatScan(HTMLParser):
         # without a caption is a layout grid in print as well.)
         if cur["id"] or cur["text"].strip():
             self.floats.append(cur)
+        else:
+            for inner in cur["inner"]:
+                if inner["id"] not in self._seen:
+                    self._seen.add(inner["id"])
+                    self.floats.append(inner)
 
 
 def _float_sequence(html, anchored=None):
@@ -1627,6 +1655,7 @@ def number_artifact(data, references=None, edition_query=""):
             # unnumbered AND moved every later number off the PDF's (task
             # #741). The anchor loop below looks these numbers up.
             box_nums = {}
+            idless_boxes = []     # [type, number, claimed] per id-less box, in order
             for bmo in _NUMBERED_BOX_RE.finditer(sec.get("html") or ""):
                 bt = bmo.group(1) or bmo.group(2)
                 bkey = _COUNTER_KEY.get(bt, bt)
@@ -1640,11 +1669,18 @@ def number_artifact(data, references=None, edition_query=""):
                     else:
                         env_caps.setdefault(sec["slug"], {})[bid.group(1)] = \
                             f"{_TYPE_LABELS[bt]} {bnum}"
-                elif bt == "example":
-                    example_seq.setdefault((ch["slug"], sec["slug"]), []).append(bnum)
                 else:
-                    env_seq.setdefault((ch["slug"], sec["slug"]), []).append(
-                        f"{_TYPE_LABELS[bt]} {bnum}")
+                    idless_boxes.append([bt, bnum, False])
+                    if bt == "example":
+                        example_seq.setdefault(
+                            (ch["slug"], sec["slug"]), []).append(bnum)
+                    elif "data-env-type" in bmo.group(0):
+                        # Only a box with data-env-type gets its header
+                        # rewritten in pass 2 (_rewrite_env_boxes); a label
+                        # queued for one known by its class alone (an artifact
+                        # from before parody 0.52) would slide to the next box.
+                        env_seq.setdefault((ch["slug"], sec["slug"]), []).append(
+                            f"{_TYPE_LABELS[bt]} {bnum}")
 
             # Figures and tables likewise come from the PAGE, in document order
             # (see _FloatScan): an id-less captioned float is numbered as print
@@ -1747,12 +1783,25 @@ def number_artifact(data, references=None, edition_query=""):
                 if (t in _COUNTER_KEY or t == "example") and boxed:
                     num = box_nums[boxed]  # counted from its box, above
                 elif (t in _COUNTER_KEY or t == "example") and sec.get("html"):
-                    # Anchored but not a box on the page: an example no page
-                    # shows (System Dynamics), or a plain <div id="def:…"> the
-                    # build took for a definition (robotics). Print numbers
-                    # boxes, not anchors, so this takes no number — counting it
-                    # put the MRFM example at 6.2 against print's 6.1.
-                    continue
+                    # No box carries this anchor's id. filter.lua gives a
+                    # theorem-like box an id only from #id, so a box written
+                    # `::: {.definition h="8t"}` is on the page id-less while
+                    # the build anchors it as 8t: it is the next id-less box of
+                    # its type, and takes that box's number. An id that IS on
+                    # the page, on something that is not a box (robotics'
+                    # <div id="def:intelligence">), or no box left to be (an
+                    # example no page shows, System Dynamics), takes none:
+                    # print numbers boxes, not anchors, and counting those put
+                    # the MRFM example at 6.2 against print's 6.1.
+                    keys = [k for k in (a.get("id"), a.get("hash")) if k]
+                    slot = None
+                    if not any(f'id="{k}"' in sec["html"] for k in keys):
+                        slot = next((b for b in idless_boxes
+                                     if b[0] == t and not b[2]), None)
+                    if slot is None:
+                        continue
+                    slot[2] = True
+                    num = slot[1]
                 elif t in ("figure", "table") and a.get("id") in float_nums:
                     num = float_nums[a["id"]]  # counted from the page, above
                 elif t == "figure" and _is_algorithm(a.get("id")):

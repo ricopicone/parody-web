@@ -726,6 +726,33 @@ class CrossRefResolutionTests(TestCase):
         self.assertEqual(re.findall(r'<span class="fignum">([^<]*)</span>', html),
                          ["Figure 1.1:", "Figure 1.2:", "Figure 1.3:"])
 
+    def test_an_id_on_two_elements_counts_once(self):
+        # rtc keeps a web-only copy (a {=markdown} block print drops) beside a
+        # subfigure float, under the same id: counting both put every later
+        # figure one ahead and showed the first number nowhere.
+        data = self._one_section(
+            '<div id="fig:a"><p><img></p><p>Twin.</p></div>'
+            '<figure id="fig:a" class="figure subfigures">'
+            '<figure id="fig:a1" class="subfigure"><img><figcaption>P</figcaption>'
+            '</figure><figcaption class="subfigures-caption">Main</figcaption></figure>'
+            '<figure id="fig:b"><img><figcaption>N</figcaption></figure>',
+            [{"id": "fig:a", "type": "figure"}, {"id": "fig:a1", "type": "figure"},
+             {"id": "fig:b", "type": "figure"}])
+        targets = number_artifact(data)
+        self.assertEqual([targets[k]["label"] for k in ("fig:a", "fig:a1", "fig:b")],
+                         ["Figure 1.1", "Figure 1.1a", "Figure 1.2"])
+
+    def test_an_anchored_image_in_a_layout_table_counts_where_it_stands(self):
+        # A caption-less, id-less table is a layout grid, not a float: what it
+        # holds still counts, in page order.
+        data = self._one_section(
+            '<table><tr><td><p><img id="fig:a" class="figure-img"></p></td></tr></table>'
+            '<figure id="fig:b"><img><figcaption>B</figcaption></figure>',
+            [{"id": "fig:a", "type": "figure"}, {"id": "fig:b", "type": "figure"}])
+        targets = number_artifact(data)
+        self.assertEqual(targets["fig:a"]["label"], "Figure 1.1")
+        self.assertEqual(targets["fig:b"]["label"], "Figure 1.2")
+
     def test_idless_captioned_table_is_numbered_and_counted(self):
         # A pipe table with a caption and no {#tbl:} id: print numbers it, the
         # web did not (System Dynamics chapters 1 and 2). An uncaptioned table
@@ -1781,6 +1808,25 @@ class BoxedEnvironmentTests(TestCase):
         self.assertEqual(targets["ex:shown"]["label"], "Example 1.1")
         self.assertNotIn("ex:gone", targets)
         self.assertNotIn("def:intelligence", targets)
+
+    def test_a_box_written_with_only_a_hash_keeps_its_target(self):
+        # filter.lua gives a theorem-like box an id only from #id, so
+        # `::: {.definition h="8t"}` reaches the page id-less while the build
+        # anchors it as 8t. The anchor is that box: it takes the box's number.
+        html = self.idless("definition") + '<p>see <span class="hashref">8t</span></p>'
+        out, targets = self.render(html, [
+            {"id": "8t", "hash": "8t", "type": "definition"}])
+        self.assertEqual(targets["8t"]["label"], "Definition 1.1")
+        self.assertIn('<span class="env-num">Definition 1.1</span>', out)
+
+    def test_a_box_known_only_by_its_class_does_not_take_the_next_label(self):
+        # Before parody 0.52 a lemma rendered as <div class="lemma"> with no
+        # data-env-type. It is counted, as print counts it, but its header is
+        # never rewritten, so its label must not slide to the next box.
+        html = '<div class="lemma"><p>x</p></div>' + self.idless("theorem")
+        out, _ = self.render(html, [])
+        self.assertEqual(re.findall(r'<span class="env-num">([^<]*)</span>', out),
+                         ["Theorem 1.2"])
 
     def test_author_title_survives_beside_the_number(self):
         html = self.ENV_HTML.format(id="cmt:a", env="comment",
