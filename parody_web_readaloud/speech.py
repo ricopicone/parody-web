@@ -156,6 +156,9 @@ _LECTURER_WORDS = [
     # x-bar, 46 expressions); \check's it passes through bare; \mathring's is
     # "ring above". A bar, a check and a ring, as on the board.
     (re.compile(r"\bhorizontal bar\b"), "bar"),
+    # \ell, which SRE names "script l": Rico, "script" is "another modifier
+    # we don't need" (speak.mjs quiets \mathcal the same way).
+    (re.compile(r"\bscript l\b"), "l"),
     (re.compile("\u02c7"), "check"),
     (re.compile(r"\bring above\b"), "ring"),
     # \underbrace{X}_{Y}: speak.mjs reads it X "whichis" Y "endbrace". A pause

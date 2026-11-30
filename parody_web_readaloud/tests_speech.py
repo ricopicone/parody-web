@@ -545,6 +545,12 @@ class LecturerReadingTests(SimpleTestCase):
                      "\\boldsymbol{\\tau}"),
             ["x of t", "T sub s b", "x", "tau"])
 
+    def test_ell_is_l(self):
+        # \ell is a character, not a font, and SRE names it "script l" (37
+        # expressions, mostly electronics' B\ell). The letter, as with \mathcal.
+        self.assertEqual(self.say("\\ell", "B \\ell v", "\\ell_y^2"),
+                         ["l", "B l v", "l sub y squared"])
+
     def test_blackboard_still_is(self):
         self.assertEqual(self.say("\\mathbb{R}"), ["the real numbers"])
 
