@@ -803,11 +803,13 @@ _ENV_ID_RE = re.compile(r'\bid="([^"]*)"')
 #: examples (examplectr). Matched on the rendered html rather than the anchors
 #: because print steps its counter for EVERY box, while the build anchors only
 #: a box that carries an id — a bare `::: definition` has none (task #741).
-#: An example is also recognised by its class alone, as _label_example_box
-#: recognises it, so the two never disagree about which boxes exist.
+#: A box is also recognised by its class alone (an example as
+#: _label_example_box recognises it, a definition as `::: {#id .definition}`
+#: names it), so a box is never mistaken for a bare anchor and dropped.
 _NUMBERED_BOX_RE = re.compile(
     r'<div\b(?=[^>]*(?:\bdata-env-type="(definition|theorem|lemma|corollary'
-    r'|proposition|example)"|\bclass="(?:[^"]*\s)?(example)(?:\s[^"]*)?"))'
+    r'|proposition|example)"|\bclass="(?:[^"]*\s)?(definition|theorem|lemma'
+    r'|corollary|proposition|example)(?:\s[^"]*)?"))'
     r'[^>]*>')
 
 
@@ -911,6 +913,154 @@ def _label_idless_example_boxes(html, labels):
         return _example_label(pending.pop(0))(mo) if pending else mo.group(0)
 
     return _IDLESS_EXAMPLE_RE.sub(rep, html)
+
+
+# ---------------------------------------------------------------------------
+# Figures and tables, counted the way print counts them (task #741)
+# ---------------------------------------------------------------------------
+#
+# Print numbers every figure and every captioned table the page shows, in
+# order, whether or not it carries an id. The web used to count the build's
+# anchors, and those disagree with the page both ways: a captioned figure or
+# table without an id has no anchor (so it went unnumbered and every later
+# number in the chapter sat one behind the PDF), and a figure written inside a
+# footnote has an anchor but is never on any page (so every later number ran
+# one ahead). The page is what the PDF was typeset from, so the page decides.
+
+_VOID_TAGS = frozenset(
+    "area base br col embed hr img input link meta param source track wbr".split())
+
+
+class _FloatScan(HTMLParser):
+    """The figures and tables of one section's html, in document order.
+
+    Each is a dict: kind ("figure" or "table"), id (or None), and cap_at — the
+    offset just past its own caption's opening tag, where a label goes, or
+    None when it has no caption. A float's insides are never counted again: a
+    subfigure panel shares its float's number, and so does a table inside a
+    figure or a sub-table panel. An algorithm is a float of its own series,
+    numbered elsewhere, and swallows its insides the same way.
+    """
+
+    def __init__(self, html, anchored=None):
+        super().__init__(convert_charrefs=True)
+        # id -> kind for the section's figure/table anchors: an anchored id
+        # marks a float whatever its prefix (the maths notes anchor a bare
+        # <img id="cummerbund_1">), so it counts where it stands on the page.
+        self._anchored = anchored or {}
+        self._starts = [0]
+        for i, ch in enumerate(html):
+            if ch == "\n":
+                self._starts.append(i + 1)
+        self.floats = []
+        self._cur = None          # the float being read
+        self._tag = None          # its element name, and how deep in it we are
+        self._depth = 0
+        self._in_cap = False
+        self.feed(html)
+        self.close()
+
+    def _offset(self):
+        line, col = self.getpos()
+        return self._starts[line - 1] + col
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if self._cur is not None:
+            if tag == self._tag and tag not in _VOID_TAGS:
+                self._depth += 1
+            cap = "figcaption" if self._tag == "figure" else "caption"
+            if tag == cap and self._depth == 1 and self._cur["cap_at"] is None:
+                self._cur["cap_at"] = self._offset() + len(self.get_starttag_text())
+                self._in_cap = True
+            return
+        fid = a.get("id") or None
+        classes = (a.get("class") or "").split()
+        if tag == "figure":
+            if _is_algorithm(fid):
+                kind = None
+            elif (fid and fid.startswith("tbl:")) or "subtables" in classes:
+                kind = "table"
+            else:
+                kind = "figure"
+        elif tag == "table":
+            kind = "table"
+        elif fid in self._anchored:
+            kind = self._anchored[fid]
+        elif fid and fid.startswith("fig:"):
+            kind = "figure"       # a bare <img id="fig:x">, a crossref <div>
+        elif fid and fid.startswith("tbl:"):
+            kind = "table"
+        else:
+            return
+        self._cur = {"kind": kind, "id": fid, "cap_at": None, "text": ""}
+        if tag in _VOID_TAGS:
+            self._finish()
+        else:
+            self._tag, self._depth = tag, 1
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if self._cur is not None and tag == self._tag and tag not in _VOID_TAGS:
+            self._depth -= 1
+            if self._depth == 0:
+                self._finish()
+
+    def handle_endtag(self, tag):
+        if self._cur is None:
+            return
+        if tag in ("figcaption", "caption"):
+            self._in_cap = False
+        if tag == self._tag:
+            self._depth -= 1
+            if self._depth == 0:
+                self._finish()
+
+    def handle_data(self, data):
+        if self._in_cap:
+            self._cur["text"] += data
+
+    def _finish(self):
+        cur, self._cur, self._tag, self._in_cap = self._cur, None, None, False
+        if cur["kind"] is None:
+            return
+        # An id-less float is numbered only when it has something to number:
+        # print's \caption. (Pandoc makes an id-less <figure> only from an image
+        # with alt text, so in practice it always has one; an id-less table
+        # without a caption is a layout grid in print as well.)
+        if cur["id"] or cur["text"].strip():
+            self.floats.append(cur)
+
+
+def _float_sequence(html, anchored=None):
+    return _FloatScan(html or "", anchored).floats
+
+
+def _is_algorithm(fid):
+    """<figure id="alg:…"> is an algorithm: its own series, never a figure."""
+    return (fid or "").split(":")[0] in ("al", "alg")
+
+
+def _label_unanchored_floats(html, anchored, labels):
+    """Put "Figure C.n:" / "Table C.n:" into the floats no anchor numbers.
+
+    `anchored` is the set of ids the anchor pass labels itself; every other
+    float the scan finds, in order, takes the next of `labels` (one list per
+    kind). Pass 1 counted the same scan, so the two agree on which floats
+    these are; a float with no caption has nowhere to show a label and is
+    passed over, as pass 1 left it out of `labels`.
+    """
+    queues = {k: list(v) for k, v in labels.items()}
+    edits = []
+    for f in _float_sequence(html, anchored):
+        if f["id"] in anchored or f["cap_at"] is None:
+            continue
+        queue = queues.get(f["kind"])
+        if queue:
+            edits.append((f["cap_at"], queue.pop(0)))
+    for at, label in sorted(edits, reverse=True):
+        html = html[:at] + f'<span class="fignum">{label}:</span> ' + html[at:]
+    return html
 
 
 def _roman(n):
@@ -1319,8 +1469,13 @@ def number_artifact(data, references=None, edition_query=""):
     problem_caps = {}     # per-section: exercise div-id -> (label, is_lab, is_starred)
     sol_caps = {}         # (section slug, exercise id) -> {"fig"/"tbl"/"eq": …}
     env_caps = {}         # per-section: boxed-env div-id -> "Theorem 4.1"
+    # The positional series below are keyed by (chapter slug, section slug):
+    # section slugs repeat across chapters ("problems", "lead-in"), and a list
+    # kept per slug handed chapter 2's id-less boxes chapter 1's numbers.
     env_seq = {}          # per-section: labels of id-less theorem-like boxes, in order
     example_seq = {}      # per-section: numbers of id-less examples, in order
+    float_seq = {}        # per-section: {"figure"/"table": labels of unanchored floats}
+    float_anchored = {}   # per-section: ids of the floats the anchor pass labels
     # chapter_start: the number the first (non-appendix) chapter takes. The
     # artifact omits it at the default of 1; RTC sets 0 ("Chapter 0").
     # _chapter_label pre-increments "arabic", so seed it one below the start.
@@ -1486,10 +1641,30 @@ def number_artifact(data, references=None, edition_query=""):
                         env_caps.setdefault(sec["slug"], {})[bid.group(1)] = \
                             f"{_TYPE_LABELS[bt]} {bnum}"
                 elif bt == "example":
-                    example_seq.setdefault(sec["slug"], []).append(bnum)
+                    example_seq.setdefault((ch["slug"], sec["slug"]), []).append(bnum)
                 else:
-                    env_seq.setdefault(sec["slug"], []).append(
+                    env_seq.setdefault((ch["slug"], sec["slug"]), []).append(
                         f"{_TYPE_LABELS[bt]} {bnum}")
+
+            # Figures and tables likewise come from the PAGE, in document order
+            # (see _FloatScan): an id-less captioned float is numbered as print
+            # numbers it, and an anchor no page shows (a figure in a footnote)
+            # takes no number. The anchor loop looks the numbers up by id; the
+            # floats no anchor labels are labelled by position in pass 2.
+            anchored = {a["id"]: a["type"] for a in sec.get("anchors", [])
+                        if a.get("type") in ("figure", "table") and a.get("id")
+                        and not a.get("solution") and not _is_algorithm(a["id"])}
+            float_anchored[(ch["slug"], sec["slug"])] = anchored
+            float_nums = {}
+            for fl in _float_sequence(sec.get("html") or "", anchored):
+                fk = fl["kind"]
+                type_counters[fk] = type_counters.get(fk, 0) + 1
+                fnum = f"{cnum}.{type_counters[fk]}"
+                if fl["id"] in anchored:
+                    float_nums[fl["id"]] = fnum
+                elif fl["cap_at"] is not None:
+                    float_seq.setdefault((ch["slug"], sec["slug"]), {}) \
+                        .setdefault(fk, []).append(f"{_TYPE_LABELS[fk]} {fnum}")
 
             # non-heading targets (figures, tables, equations, exercises, …),
             # numbered per chapter per type in anchor (document) order. The
@@ -1571,6 +1746,25 @@ def number_artifact(data, references=None, edition_query=""):
                               if k and k in box_nums), None)
                 if (t in _COUNTER_KEY or t == "example") and boxed:
                     num = box_nums[boxed]  # counted from its box, above
+                elif (t in _COUNTER_KEY or t == "example") and sec.get("html"):
+                    # Anchored but not a box on the page: an example no page
+                    # shows (System Dynamics), or a plain <div id="def:…"> the
+                    # build took for a definition (robotics). Print numbers
+                    # boxes, not anchors, so this takes no number — counting it
+                    # put the MRFM example at 6.2 against print's 6.1.
+                    continue
+                elif t in ("figure", "table") and a.get("id") in float_nums:
+                    num = float_nums[a["id"]]  # counted from the page, above
+                elif t == "figure" and _is_algorithm(a.get("id")):
+                    # The build anchors <figure id="alg:…"> as a figure, so it
+                    # stepped the figure counter too; print numbers it only as
+                    # an algorithm (the scan below), and so do we.
+                    continue
+                elif (t in ("figure", "table") and a.get("id") and sec.get("html")
+                      and f'id="{a["id"]}"' not in sec["html"]):
+                    # Anchored but on no page (robotics wrote one inside a
+                    # footnote): print does not number it, so neither do we.
+                    continue
                 else:
                     ckey = _COUNTER_KEY.get(t, t)
                     type_counters[ckey] = type_counters.get(ckey, 0) + 1
@@ -1771,6 +1965,12 @@ def number_artifact(data, references=None, edition_query=""):
                         r'\1<span class="subfignum">(' + letter + ')</span> ',
                         html, count=1, flags=re.S)
 
+            # the floats no anchor labels — id-less captioned figures and tables
+            # — by position, as pass 1 counted them
+            html = _label_unanchored_floats(
+                html, float_anchored.get((ch["slug"], sec["slug"]), {}),
+                float_seq.get((ch["slug"], sec["slug"]), {}))
+
             for lid, (lnum, cap) in listing_caps.get(sec["slug"], {}).items():
                 cap_html = re.sub(r"`([^`]+)`", r"<code>\1</code>", cap)
                 inject = (f'<div class="listing-caption"><span class="fignum">'
@@ -1785,7 +1985,8 @@ def number_artifact(data, references=None, edition_query=""):
             for eid, enum in example_caps.get(sec["slug"], {}).items():
                 html = _label_example_box(html, eid, f"Example {enum}")
             html = _label_idless_example_boxes(
-                html, [f"Example {n}" for n in example_seq.get(sec["slug"], [])])
+                html, [f"Example {n}"
+                       for n in example_seq.get((ch["slug"], sec["slug"]), [])])
 
             # exercises/lab problems: rewrite the filter's Tailwind box into the
             # web's run-in "Problem N.n" heading (see _rewrite_exercise_box).
@@ -1799,7 +2000,7 @@ def number_artifact(data, references=None, edition_query=""):
             # Runs unconditionally — an untitled, unnumbered infobox still needs
             # its empty Tailwind header band removed.
             html = _rewrite_env_boxes(html, env_caps.get(sec["slug"], {}),
-                                      env_seq.get(sec["slug"], []))
+                                      env_seq.get((ch["slug"], sec["slug"]), []))
 
             # subequations groups: \tag every row "N a", "N b", … then stash the
             # whole <div> behind a placeholder so the single/multi-label tagger

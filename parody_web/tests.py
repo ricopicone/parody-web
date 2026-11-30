@@ -530,6 +530,8 @@ class CrossRefResolutionTests(TestCase):
         data = {"chapters": [{"title": "C", "slug": "c", "hash": "c1",
             "sections": [{"title": "S", "slug": "s", "anchors": [
                 {"id": "fig:plot", "type": "figure"}], "html":
+                '<figure id="fig:plot"><img><figcaption>A plot.</figcaption>'
+                '</figure>'
                 '<p>lower <span class="citation" data-cites="fig:plot">'
                 '[@fig:plot]</span>, upper <span class="citation" '
                 'data-cites="Fig:plot">[@Fig:plot]</span>, hashref '
@@ -625,6 +627,137 @@ class CrossRefResolutionTests(TestCase):
         self.assertIn('<figure id="fig:x" class="figure">', html)
         self.assertIn('<span class="fignum">Figure 1.1:</span>', html)
         self.assertIn('<a class="xref" href="/c/s/#fig:x">figure 1.1</a>', html)
+
+    # Figures and tables are numbered as print numbers them: every float the
+    # page shows, in document order, id or not (task #741, Rico: the read-along
+    # said "definition 3.11" where the PDF prints 3.16; figures drifted too).
+    @staticmethod
+    def _one_section(html, anchors):
+        return {"chapters": [{"title": "C", "slug": "c", "hash": "c1",
+            "sections": [{"title": "S", "slug": "s", "anchors": anchors,
+                          "html": html}]}]}
+
+    def test_idless_captioned_figure_is_numbered_and_counted(self):
+        # Pandoc gives `![A circuit.](x.svg)` a <figure> with a caption and no
+        # id. Print numbers it; the web numbered only anchors, so it had no
+        # number and every later figure in the chapter sat one behind the PDF
+        # (electronics 1.5 and 1.6, System Dynamics 8.3 and 13.1).
+        data = self._one_section(
+            '<figure id="fig:a"><img><figcaption>First.</figcaption></figure>'
+            '<figure><img><figcaption>No id.</figcaption></figure>'
+            '<figure id="fig:b"><img><figcaption>Third.</figcaption></figure>'
+            '<p>see <span class="hashref">fig:b</span></p>',
+            [{"id": "fig:a", "type": "figure"}, {"id": "fig:b", "type": "figure"}])
+        targets = number_artifact(data)
+        html = data["chapters"][0]["sections"][0]["html"]
+        self.assertEqual(targets["fig:a"]["label"], "Figure 1.1")
+        self.assertEqual(targets["fig:b"]["label"], "Figure 1.3")
+        self.assertEqual(re.findall(r'<span class="fignum">([^<]*)</span>', html),
+                         ["Figure 1.1:", "Figure 1.2:", "Figure 1.3:"])
+        self.assertIn('<figcaption><span class="fignum">Figure 1.2:</span> No id.',
+                      html)
+        self.assertIn('href="/c/s/#fig:b">figure 1.3</a>', html)
+
+    def test_a_figure_the_page_never_shows_takes_no_number(self):
+        # Robotics wrote a figure inside a footnote: the build anchors it, but
+        # no page shows it and print does not number it, so the web's chapter 1
+        # figures ran one ahead of the PDF.
+        data = self._one_section(
+            '<p>Text with a footnote.</p>'
+            '<figure id="fig:a"><img><figcaption>Shown.</figcaption></figure>',
+            [{"id": "fig:in-footnote", "type": "figure"},
+             {"id": "fig:a", "type": "figure"}])
+        targets = number_artifact(data)
+        self.assertEqual(targets["fig:a"]["label"], "Figure 1.1")
+        self.assertNotIn("fig:in-footnote", targets)
+
+    def test_figures_count_in_page_order_with_bare_images_and_subfigures(self):
+        # An id-less figure, a caption-less <img id="fig:…"> (print numbers it,
+        # the web promotes it), a subfigure float whose panels share its
+        # number, and an algorithm on its own series.
+        data = self._one_section(
+            '<figure><img><figcaption>No id.</figcaption></figure>'
+            '<p><img src="/m/x.svg" id="fig:bare" class="figure-img"></p>'
+            '<figure id="alg:a"><img><figcaption>An algorithm.</figcaption></figure>'
+            '<figure id="fig:multi" class="figure subfigures" data-rows="1">'
+            '<figure class="subfigure"><img><figcaption>Panel.</figcaption></figure>'
+            '<figure id="fig:pb" class="subfigure"><img>'
+            '<figcaption>Panel b.</figcaption></figure>'
+            '<figcaption class="subfigures-caption">Both.</figcaption></figure>'
+            '<figure id="fig:last"><img><figcaption>Last.</figcaption></figure>',
+            [{"id": "fig:bare", "type": "figure"},
+             {"id": "fig:multi", "type": "figure"},
+             {"id": "fig:pb", "type": "figure"},
+             {"id": "fig:last", "type": "figure"}])
+        targets = number_artifact(data)
+        self.assertEqual(targets["fig:bare"]["label"], "Figure 1.2")
+        self.assertEqual(targets["fig:multi"]["label"], "Figure 1.3")
+        self.assertEqual(targets["fig:last"]["label"], "Figure 1.4")
+        self.assertEqual(targets["alg:a"]["label"], "Algorithm 1.1")
+
+    def test_an_algorithm_is_not_a_figure(self):
+        # The build anchors <figure id="alg:…"> as a figure, so every
+        # algorithm also stepped the figure counter: the maths notes' simplex
+        # figure read "Figure 10.5" where the PDF prints 10.3.
+        data = self._one_section(
+            '<figure id="alg:a"><img><figcaption>Descent.</figcaption></figure>',
+            [{"id": "alg:a", "type": "figure"}])
+        data["chapters"][0]["sections"].append(
+            {"title": "T", "slug": "t", "anchors": [{"id": "fig:b", "type": "figure"}],
+             "html": '<figure id="fig:b"><img><figcaption>A plot.</figcaption></figure>'})
+        targets = number_artifact(data)
+        html = data["chapters"][0]["sections"][0]["html"]
+        self.assertEqual(targets["fig:b"]["label"], "Figure 1.1")
+        self.assertEqual(targets["alg:a"]["label"], "Algorithm 1.1")
+        self.assertIn('<span class="fignum">Algorithm 1.1:</span> Descent.', html)
+
+    def test_an_anchored_bare_image_counts_where_it_stands(self):
+        # The maths notes anchor bare <img id="cummerbund_1"> (no fig: prefix)
+        # between captioned figures; each takes its number in page order.
+        data = self._one_section(
+            '<p><img src="/m/a.png" id="a1" class="figure-img"></p>'
+            '<figure><img><figcaption>No id.</figcaption></figure>'
+            '<p><img src="/m/b.png" id="a2" class="figure-img"></p>',
+            [{"id": "a1", "type": "figure"}, {"id": "a2", "type": "figure"}])
+        targets = number_artifact(data)
+        html = data["chapters"][0]["sections"][0]["html"]
+        self.assertEqual(targets["a1"]["label"], "Figure 1.1")
+        self.assertEqual(targets["a2"]["label"], "Figure 1.3")
+        self.assertEqual(re.findall(r'<span class="fignum">([^<]*)</span>', html),
+                         ["Figure 1.1:", "Figure 1.2:", "Figure 1.3:"])
+
+    def test_idless_captioned_table_is_numbered_and_counted(self):
+        # A pipe table with a caption and no {#tbl:} id: print numbers it, the
+        # web did not (System Dynamics chapters 1 and 2). An uncaptioned table
+        # is a layout grid in both and takes no number.
+        data = self._one_section(
+            '<table><tbody><tr><td>grid</td></tr></tbody></table>'
+            '<table><caption>No id.</caption><tbody><tr><td>1</td></tr></tbody></table>'
+            '<table id="tbl:x"><caption>Has id.</caption>'
+            '<tbody><tr><td>2</td></tr></tbody></table>',
+            [{"id": "tbl:x", "type": "table"}])
+        targets = number_artifact(data)
+        html = data["chapters"][0]["sections"][0]["html"]
+        self.assertEqual(targets["tbl:x"]["label"], "Table 1.2")
+        self.assertIn('<caption><span class="fignum">Table 1.1:</span> No id.', html)
+        self.assertEqual(html.count('class="fignum"'), 2)
+
+    def test_idless_floats_and_boxes_in_same_named_sections_keep_their_chapter(self):
+        # Section slugs repeat across chapters ("problems", "lead-in"); the
+        # positional labels for id-less boxes and floats were kept per slug,
+        # so chapter 2's problems took chapter 1's numbers.
+        example = ('<div class="example" data-env-type="example"><section>'
+                   '<h3>Example</h3></section><p>x</p></div>')
+        figure = '<figure><img><figcaption>No id.</figcaption></figure>'
+        data = {"chapters": [
+            {"title": c, "slug": c, "hash": c + "h", "sections": [
+                {"title": "Problems", "slug": "problems", "anchors": [],
+                 "html": example + figure}]}
+            for c in ("one", "two")]}
+        number_artifact(data)
+        second = data["chapters"][1]["sections"][0]["html"]
+        self.assertIn('<div class="example-label">Example 2.1</div>', second)
+        self.assertIn('<span class="fignum">Figure 2.1:</span>', second)
 
     def test_table_gets_numbered_caption(self):
         data = {"chapters": [{"title": "C", "slug": "c", "hash": "c1",
@@ -1632,6 +1765,22 @@ class BoxedEnvironmentTests(TestCase):
             re.findall(r'<div class="example-label">([^<]*)</div>', out),
             ["Example 1.1", "Example 1.2"])
         self.assertEqual(targets["ex:b"]["label"], "Example 1.2")
+
+    def test_an_anchor_that_is_not_a_box_on_the_page_takes_no_number(self):
+        # Print numbers boxes, not anchors. System Dynamics anchors an example
+        # that no page shows, and robotics a plain <div id="def:intelligence">
+        # the build took for a definition: each took a number the PDF never
+        # prints, and the MRFM example read "Example 6.2" against print's 6.1.
+        html = ('<p>Intelligence is hard to define.</p>'
+                '<div id="def:intelligence" class="intelligence"><p>It is.</p></div>'
+                + self.EXAMPLE_HTML.format(idattr=' id="ex:shown"'))
+        _, targets = self.render(html, [
+            {"id": "ex:gone", "type": "example"},
+            {"id": "def:intelligence", "type": "definition"},
+            {"id": "ex:shown", "type": "example"}])
+        self.assertEqual(targets["ex:shown"]["label"], "Example 1.1")
+        self.assertNotIn("ex:gone", targets)
+        self.assertNotIn("def:intelligence", targets)
 
     def test_author_title_survives_beside_the_number(self):
         html = self.ENV_HTML.format(id="cmt:a", env="comment",
