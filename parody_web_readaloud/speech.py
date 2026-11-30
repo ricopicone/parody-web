@@ -210,8 +210,11 @@ def natural_math_words(said):
 # "inverse" ("P inverse A P"), and \underbrace{X}_{Y} "X, which is Y". In
 # speak.mjs again: replace the box's copy before the deploy. "7": an
 # expression mixing a matrix's -1 and a unit's (J^{-1} = [...]\ \mathrm{m}^{-1})
-# inverts the matrix only; it kept every power. speak.mjs again.
-SPEECH_VERSION = "7"
+# inverts the matrix only; it kept every power. speak.mjs again. "8": a script
+# letter is the letter (\mathcal{I} is "I", not "script I"), in speak.mjs once
+# more; and a definition, theorem, example, figure or table is referred to by
+# the number print gives it (the labels come from parody_web.numbering).
+SPEECH_VERSION = "8"
 
 # A subscript on one of these is a LIMIT ("the sum from k equals 0"), which SRE
 # never reads as "sub" — so it is neither simple nor compound for the rule.

@@ -243,13 +243,15 @@ class UprightLettersTests(SimpleTestCase):
 
     def test_sans_serif_and_fraktur_are_not_announced(self):
         # Was "sans serif v sub 1" (463 times in System Dynamics) and
-        # "German m sub 2" (robotics' mass). Script still is: \mathcal{V}
-        # beside V. Bold is not, since task 981 (see LecturerReadingTests).
+        # "German m sub 2" (robotics' mass). Bold is not, since task 981 (see
+        # LecturerReadingTests), and nor is script (Rico: "script I" is
+        # "another modifier we don't need").
         self.assertEqual(
             self.say("\\mathsf{v}_1 = \\mathsf{f}(t)", "\\mathfrak{m}_2",
-                     "\\mathcal{V}_s", "\\bm{x}"),
-            ["v sub 1 equals f of t", "m sub 2", "script V sub s",
-             "x"])
+                     "\\mathcal{V}_s", "\\bm{x}", "\\mathcal{I}",
+                     "\\boldsymbol{\\mathcal{F}}"),
+            ["v sub 1 equals f of t", "m sub 2", "V sub s",
+             "x", "I", "F"])
 
     def test_a_degree_is_a_degree(self):
         # Was "360 raised to the composed with power".
@@ -543,9 +545,8 @@ class LecturerReadingTests(SimpleTestCase):
                      "\\boldsymbol{\\tau}"),
             ["x of t", "T sub s b", "x", "tau"])
 
-    def test_script_and_blackboard_still_are(self):
-        self.assertEqual(self.say("\\mathcal{V}_s", "\\mathbb{R}"),
-                         ["script V sub s", "the real numbers"])
+    def test_blackboard_still_is(self):
+        self.assertEqual(self.say("\\mathbb{R}"), ["the real numbers"])
 
     def test_times_is_cross_by_default(self):
         self.assertEqual(
@@ -706,7 +707,7 @@ class LecturerReadingTests(SimpleTestCase):
                      "\\dot{T}_{sb}^{-1}"),
             ["P inverse A P", "T sub s b inverse",
              "C times open paren s I minus A close paren inverse times B",
-             "script L inverse", "M inverse J transpose", "T prime inverse",
+             "L inverse", "M inverse J transpose", "T prime inverse",
              "open paren I minus J close paren inverse",
              "T sub s b dot inverse"])
 
@@ -717,7 +718,7 @@ class LecturerReadingTests(SimpleTestCase):
                      "\\mathcal{F}^{-1}"),
             ["Phi inverse of t", "R inverse of omega R",
              "the inverse cosine of x", "T sub s b inverse of theta",
-             "script F inverse of Y of omega", "script F inverse"])
+             "F inverse of Y of omega", "F inverse"])
 
     def test_an_inverse_times_a_bracket_is_still_inverse(self):
         # Where SRE does not take the base for a function.

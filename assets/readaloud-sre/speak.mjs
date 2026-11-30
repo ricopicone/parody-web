@@ -235,14 +235,16 @@ function removeWrapped(node) {
 // \mathfrak{m} "German m sub ..." 344 times, which made the equations around
 // them hard to follow. Bold and italic went too (task 981, Rico: "the slight
 // ambiguity introduced is worth the natural reading") — "bold italic x of t"
-// 414 times, mostly System Dynamics' \bm{x}. Script stays (\mathcal{V} beside
-// V, read "script V" in lectures too), and so does double-struck (\mathbb{R}
-// is "the real numbers").
+// 414 times, mostly System Dynamics' \bm{x}. Script went the same way (Rico:
+// "script I" is "another modifier we don't need"). Double-struck stays
+// (\mathbb{R} is "the real numbers").
 const QUIET_FONTS = new Map([
   ['sans-serif', null], ['sans-serif-italic', null], ['fraktur', null],
   ['bold', null], ['italic', null], ['bold-italic', null],
   ['bold-sans-serif', null], ['sans-serif-bold-italic', null],
-  ['bold-fraktur', null], ['bold-script', 'script'],
+  ['bold-fraktur', null], ['script', null], ['bold-script', null],
+  // \mathcal, and \boldsymbol{\mathcal{F}}: MathJax's own names for script.
+  ['-tex-calligraphic', null], ['-tex-bold-calligraphic', null],
 ]);
 
 function quietFont(node) {

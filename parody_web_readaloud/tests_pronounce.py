@@ -29,6 +29,13 @@ class SpokenFormTests(SimpleTestCase):
         self.assertEqual(ANNOTATION.sub(r"\1", spoken),
                          TEXT + " Kirchhoff's “Thévenin” n-th")
 
+    def test_lie_is_lee_only_when_capitalised(self):
+        # Rico: "Lie" in "Lie algebra" and "Lie bracket" is pronounced "Lee".
+        # Every use in the books is the mathematician's; the verb is lower case.
+        self.assertEqual(
+            spoken_form("the Lie bracket, Lie's algebra; lie down", "kokoro"),
+            "the [Lie](/lˈi/) bracket, [Lie's](/lˈiz/) algebra; lie down")
+
     def test_non_table_words_untouched(self):
         self.assertEqual(spoken_form("the Laplacian mHz", "kokoro"),
                          "the Laplacian mHz")
