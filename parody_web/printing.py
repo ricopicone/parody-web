@@ -18,6 +18,7 @@ import hashlib
 import logging
 import os
 import shutil
+import threading
 from functools import lru_cache
 from pathlib import Path
 
@@ -80,10 +81,22 @@ def validate_print_settings(root, cache, xaccel):
 
 logger = logging.getLogger(__name__)
 
+# Held by everything that uses a reader from `_reader`. A PdfReader is not
+# thread-safe and `_reader` shares one between requests, which under ASGI run
+# their sync code in threads of their own. pypdf builds the page list in place
+# from an empty list, so a request reading the page count while another was
+# building it was told 0, and objects are read lazily through one shared
+# stream, so two requests reading pages at once can each move the other's
+# position. On 2026-11-24 a burst of requests against a freshly parsed
+# system-dynamics PDF cached 27 empty section PDFs. Re-entrant, because some
+# holders call others (twin pairing reads the page count).
+_PDF_LOCK = threading.RLock()
+
 
 @lru_cache(maxsize=4)
 def _reader(path_str, token):
-    """Parsed PdfReader, cached per (file, token).
+    """Parsed PdfReader, cached per (file, token). Use it only while holding
+    ``_PDF_LOCK``.
 
     pypdf holds the whole document, so a cold-cache crawl over a 500-page
     illustrated book would otherwise re-parse tens of MB per section. `token`
@@ -92,7 +105,9 @@ def _reader(path_str, token):
     """
     from pypdf import PdfReader
 
-    return PdfReader(path_str)
+    reader = PdfReader(path_str)
+    len(reader.pages)  # build the page list before anything else can see it
+    return reader
 
 
 @lru_cache(maxsize=256)
@@ -191,7 +206,8 @@ def archive_book_pdf(book):
         os.replace(tmp, dest)
     pages = None
     try:
-        pages = len(_reader(str(dest), dest.stat().st_mtime_ns).pages)
+        with _PDF_LOCK:
+            pages = len(_reader(str(dest), dest.stat().st_mtime_ns).pages)
     except Exception:  # noqa: BLE001 - a page count is not worth failing over
         pass
     version, _ = BookPrintVersion.objects.get_or_create(
@@ -201,25 +217,35 @@ def archive_book_pdf(book):
 
 
 def slice_pdf(src, dest, start, end):
-    """Write pages [start, end] (1-based, inclusive) of `src` to `dest`.
+    """Write pages [start, end] (1-based, inclusive) of `src` to `dest`, and
+    say whether it did.
+
+    A range running past the end keeps the pages there are. One with no pages
+    of `src` in it writes nothing and returns False: an empty PDF in the cache
+    would be served as the section's for as long as the book stays the same.
 
     Written to a temp file and renamed, so a concurrent request can never read
     a half-written PDF.
     """
     from pypdf import PdfWriter
 
-    reader = _reader(str(src), src.stat().st_mtime_ns)  # mtime = cache token
-    total = len(reader.pages)
-    first = max(1, start)
-    last = min(end, total)
-    writer = PdfWriter()
-    for i in range(first - 1, last):
-        writer.add_page(reader.pages[i])
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(f"{dest.name}.{os.getpid()}.tmp")
-    with open(tmp, "wb") as f:
-        writer.write(f)
+    with _PDF_LOCK:
+        reader = _reader(str(src), src.stat().st_mtime_ns)  # mtime = cache token
+        first = max(1, start)
+        last = min(end, len(reader.pages))
+        if first > last:
+            logger.warning("%s has no pages %s-%s to cut; not caching an empty slice",
+                           src, start, end)
+            return False
+        writer = PdfWriter()
+        for i in range(first - 1, last):
+            writer.add_page(reader.pages[i])
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(f"{dest.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        with open(tmp, "wb") as f:
+            writer.write(f)
     os.replace(tmp, dest)
+    return True
 
 
 def _page_fingerprint(page):
@@ -259,11 +285,12 @@ def slice_key_for(book, section):
     src = book_pdf_path(book)
     if src is None:
         return None
-    reader = _reader(str(src), src.stat().st_mtime_ns)
     start, end = section.print_pages
     digest = hashlib.sha256()
-    for i in range(max(1, start) - 1, min(end, len(reader.pages))):
-        digest.update(_page_fingerprint(reader.pages[i]))
+    with _PDF_LOCK:
+        reader = _reader(str(src), src.stat().st_mtime_ns)
+        for i in range(max(1, start) - 1, min(end, len(reader.pages))):
+            digest.update(_page_fingerprint(reader.pages[i]))
     return digest.hexdigest()
 
 
@@ -285,8 +312,8 @@ def section_pdf_path(book, section):
     dest = (cache / book.slug / (book.edition_id or "_")
             / (book.print_sha256[:12] or "nohash")
             / f"{section.chapter.slug}-{section.slug}.pdf")
-    if not dest.is_file():
-        slice_pdf(src, dest, start, end)
+    if not dest.is_file() and not slice_pdf(src, dest, start, end):
+        return None
     return dest
 
 
@@ -309,8 +336,8 @@ def versioned_section_pdf(book, book_sha256, pages, cache_name):
     start, end = pages
     dest = (cache / book.slug / (book.edition_id or "_")
             / f"v{book_sha256[:12]}" / f"{cache_name}-{start}-{end}.pdf")
-    if not dest.is_file():
-        slice_pdf(src, dest, start, end)
+    if not dest.is_file() and not slice_pdf(src, dest, start, end):
+        return None
     return dest
 
 
@@ -373,7 +400,8 @@ def _twin_page_count(twin, src):
     an import with them needs no PDF read for it."""
     if twin.abspages:
         return len(twin.abspages)
-    return len(_reader(str(src), src.stat().st_mtime_ns).pages)
+    with _PDF_LOCK:
+        return len(_reader(str(src), src.stat().st_mtime_ns).pages)
 
 
 def twin_section_pdf_path(book, section, twin, side_by_side=False, key=False):
@@ -401,7 +429,8 @@ def twin_section_pdf_path(book, section, twin, side_by_side=False, key=False):
         return dest  # cut before, from this very twin (its hash names the directory)
     if start > _twin_page_count(twin, src):
         return None  # a range past the twin's end: no pages to cut, so no PDF
-    slice_pdf(src, dest, start, end)
+    if not slice_pdf(src, dest, start, end):
+        return None
     return dest
 
 
@@ -458,10 +487,11 @@ def _paired_key(src, mtime_ns, twin_sha256, pages):
     """The fingerprint of these twin pages, once per twin version (the twin's
     hash, which twin_pdf_path has just checked the file against) and pages:
     a page view used to re-read the whole twin for it."""
-    reader = _reader(src, mtime_ns)
     digest = hashlib.sha256()
-    for page in pages:
-        digest.update(_page_fingerprint(reader.pages[page - 1]) if page else b"no twin page")
+    with _PDF_LOCK:
+        reader = _reader(src, mtime_ns)
+        for page in pages:
+            digest.update(_page_fingerprint(reader.pages[page - 1]) if page else b"no twin page")
     return digest.hexdigest()
 
 
@@ -506,19 +536,20 @@ def twin_paired_pdf_path(book, section, twin, key=False):
     if not dest.is_file():
         from pypdf import PdfWriter
 
-        reader = _reader(str(src), src.stat().st_mtime_ns)
-        english_reader = _reader(str(english), english.stat().st_mtime_ns)
-        writer = PdfWriter()
-        for english_page, twin_page in zip(range(start, end + 1), pages):
-            if twin_page is not None:
-                writer.add_page(reader.pages[twin_page - 1])
-                continue
-            box = english_reader.pages[min(english_page, len(english_reader.pages)) - 1].mediabox
-            writer.add_blank_page(width=float(box.width), height=float(box.height))
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_name(f"{dest.name}.{os.getpid()}.tmp")
-        with open(tmp, "wb") as f:
-            writer.write(f)
+        with _PDF_LOCK:
+            reader = _reader(str(src), src.stat().st_mtime_ns)
+            english_reader = _reader(str(english), english.stat().st_mtime_ns)
+            writer = PdfWriter()
+            for english_page, twin_page in zip(range(start, end + 1), pages):
+                if twin_page is not None:
+                    writer.add_page(reader.pages[twin_page - 1])
+                    continue
+                box = english_reader.pages[min(english_page, len(english_reader.pages)) - 1].mediabox
+                writer.add_blank_page(width=float(box.width), height=float(box.height))
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_name(f"{dest.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            with open(tmp, "wb") as f:
+                writer.write(f)
         os.replace(tmp, dest)
     return dest
 

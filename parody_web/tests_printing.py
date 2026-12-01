@@ -505,6 +505,78 @@ class SlicingTests(TestCase):
             self.assertIsNone(printing.section_pdf_path(
                 book, book.sections.get(slug="alpha")))
 
+    def test_a_range_wholly_past_the_end_cuts_and_caches_nothing(self):
+        # Clamping keeps what pages there are; with none left there is no
+        # slice, and an empty PDF must not be cached and served in its place.
+        book = self._book()
+        section = book.sections.get(slug="alpha")
+        Section.objects.filter(pk=section.pk).update(print_pages=[25, 30])
+        section.refresh_from_db()
+        with override_settings(PARODY_WEB_PRINT_ROOT=str(self.root)):
+            self.assertIsNone(printing.section_pdf_path(book, section))
+        self.assertEqual(list(self.root.rglob("*-alpha.pdf")), [])
+
+
+class ConcurrentSlicingTests(TestCase):
+    """Two requests slicing one book at once.
+
+    Under ASGI each request's sync code runs in a thread of its own, and the
+    parsed book is shared between them through ``_reader``'s cache. pypdf
+    builds a reader's page list in place, starting from an empty list, so a
+    second request asking for the page count mid-build was told 0: on
+    2026-11-24 a burst of requests against a freshly parsed system-dynamics
+    PDF cached 27 empty section PDFs that way, and served them for a week.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        make_pdf(self.root / "print-book.pdf", 20)
+        printing._reader.cache_clear()
+        self.addCleanup(printing._reader.cache_clear)
+
+    def test_a_slice_cut_while_another_request_builds_the_page_list_is_whole(self):
+        import threading
+        from unittest import mock
+
+        from pypdf import PdfReader
+        from pypdf._doc_common import PdfDocCommon
+
+        book = import_artifact()
+        sections = {s.slug: s for s in book.sections.select_related("chapter")}
+        building, finish = threading.Event(), threading.Event()
+        flatten = PdfDocCommon._flatten
+
+        def slow_flatten(reader, *args, **kwargs):
+            # pypdf's own first step at the top of the page tree is an empty
+            # list, filled as the tree is walked; hold the first build there.
+            top = kwargs.get("pages", args[1] if len(args) > 1 else None) is None
+            if top and not building.is_set():
+                reader.flattened_pages = []
+                building.set()
+                finish.wait(5)
+            return flatten(reader, *args, **kwargs)
+
+        out = {}
+
+        def cut(slug):
+            out[slug] = printing.section_pdf_path(book, sections[slug])
+
+        with override_settings(PARODY_WEB_PRINT_ROOT=str(self.root)), \
+                mock.patch.object(PdfDocCommon, "_flatten", slow_flatten):
+            first = threading.Thread(target=cut, args=("lead-in",))
+            first.start()
+            self.assertTrue(building.wait(5))
+            second = threading.Thread(target=cut, args=("alpha",))
+            second.start()
+            second.join(0.5)  # unguarded, the second request is done by now
+            finish.set()
+            first.join(5)
+            second.join(5)
+        self.assertEqual(len(PdfReader(str(out["lead-in"])).pages), 3)  # [3, 5]
+        self.assertEqual(len(PdfReader(str(out["alpha"])).pages), 5)  # [5, 9]
+
 
 class PdfPolicyTests(TestCase):
     def setUp(self):
