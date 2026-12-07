@@ -32,6 +32,7 @@ TABLES_EXPORT_FORMAT = "parody-tables/1"
 from .books import resolve_slug
 from .models import Book, Chapter, Section
 from .numbering import section_own_heading
+from .systems import present_system
 
 # Django-template tags embedded in stored html ({% media %}, {{ x }}); strip
 # them from meta-description snippets so raw tags never leak into <meta>.
@@ -1068,9 +1069,9 @@ def solution_detail(request, chapter_slug, section_slug, exercise_id):
 
 
 def systems(request, version):
-    """The specific-parts catalog for one system (ts or ds version) of the
-    current edition — every component with its specs and device choices +
-    suppliers, from the artifact's structured `parts`."""
+    """The page of one system (ts or ds version) of the current edition: the
+    specific system the labs use, its parts list, and the parts' details,
+    from the artifact's structured `parts` (see systems.present_system)."""
     book, editions = _resolve_book(request)
     system = next((s for s in (book.parts or []) if s.get("version") == version),
                   None)
@@ -1078,8 +1079,9 @@ def systems(request, version):
         raise Http404(f"no system {version!r}")
     return render(request, "parody_web/systems.html", {
         "book": book, "editions": editions, "system": system,
+        "view": present_system(system),
         "systems_list": book.parts or [],
-        "meta_description": f"Parts catalog for the {system.get('title', version)} "
+        "meta_description": f"Parts list for the {system.get('title', version)} "
                             f"— {book.title}.",
         "canonical_url": request.build_absolute_uri(request.path)})
 

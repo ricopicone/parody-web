@@ -1,55 +1,89 @@
 {% extends "parody_web/base.html" %}
 {% load parody_web %}
-{% block title %}{{ system.title }} — {{ book.title }}{% endblock %}
+{% block title %}{{ view.title }} — {{ book.title }}{% endblock %}
 {% block head_extra %}
 <meta name="description" content="{{ meta_description }}">
 <link rel="canonical" href="{{ canonical_url }}">
 {% endblock %}
+{% block page_class %}wide{% endblock %}
 {% block body %}
+<div class="system-page">
 <nav class="crumbs"><a href="{% index_url book %}">{{ book.title }}</a>
-  › {{ system.title }}</nav>
+  › {{ view.title }}</nav>
 
-<h1>{{ system.title }}</h1>
-{% if system.description %}<p>{{ system.description|inline_md }}</p>{% endif %}
-
+<h1>{{ view.title }}</h1>
+{% if view.description %}<p class="system-lede">{{ view.description|inline_md }}</p>{% endif %}
 {% if systems_list|length > 1 %}
-<p class="note">Systems:
-{% for s in systems_list %}{% if s.version == system.version %}<strong>{{ s.version }}</strong>{% else %}<a href="{% systems_url book s.version %}">{{ s.version }}</a>{% endif %}{% if not forloop.last %} · {% endif %}{% endfor %}
+<p class="system-others">Other systems:
+{% for s in systems_list %}{% if s.version != view.version %}<a href="{% systems_url book s.version %}">{{ s.title|default:s.version }}</a>{% endif %}{% endfor %}
 </p>
 {% endif %}
 
-{% for c in system.components %}
-<section class="component" id="{{ c.subsystem }}">
-  <h2>{% if c.name %}{{ c.name }}{% else %}{{ c.subsystem_title }}{% endif %}
-    {% if c.kind %}<span class="note">— {{ c.kind }}</span>{% endif %}</h2>
-  {% if c.description %}<p>{{ c.description|inline_md }}</p>{% endif %}
-  {% if c.quantity %}<p class="note">Quantity: {{ c.quantity }}</p>{% endif %}
-
-  {% if c.specs %}
-  <table class="specs">
-    {% for label, value in c.specs %}<tr><th>{{ label|inline_md }}</th><td>{{ value|inline_md }}</td></tr>{% endfor %}
-  </table>
-  {% endif %}
-
-  {% if c.suppliers %}
-  <p class="suppliers">Suppliers:
-    {% for sup in c.suppliers %}<a href="{{ sup.url }}" target="_blank" rel="noopener">{{ sup.name }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}
-  </p>
-  {% endif %}
-
-  {% if c.choices %}
-  <div class="choices">
-    {% for ch in c.choices %}
-    <details{% if forloop.first %} open{% endif %}>
-      <summary>{{ ch.name }}{% if ch.kind == "specific" %} <span class="note">(recommended)</span>{% endif %}</summary>
-      {% if ch.description %}<p>{{ ch.description|inline_md }}</p>{% endif %}
-      {% if ch.fields %}<table class="specs">{% for label, value in ch.fields %}<tr><th>{{ label|inline_md }}</th><td>{{ value|inline_md }}</td></tr>{% endfor %}</table>{% endif %}
-      {% if ch.suppliers %}<p class="suppliers">Suppliers:
-        {% for sup in ch.suppliers %}<a href="{{ sup.url }}" target="_blank" rel="noopener">{{ sup.name }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}
-    </details>
-    {% endfor %}
-  </div>
-  {% endif %}
+{% for cfg in view.configurations %}
+<section class="system-config" aria-label="{{ cfg.version }}">
+  <p class="system-config-head">The lab exercises use {{ cfg.version }}{% if cfg.release %} <span class="system-config-release">(current version {{ cfg.release }})</span>{% endif %}</p>
+  {% if cfg.description %}<p>{{ cfg.description|inline_md }}</p>{% endif %}
+  {% if cfg.setup %}<p class="system-config-setup"><a href="{{ cfg.setup }}">Set up {{ cfg.version }}</a></p>{% endif %}
 </section>
 {% endfor %}
+
+<h2 id="parts-list">Parts list</h2>
+<table class="parts-list">
+  <thead><tr>
+    <th scope="col" class="role">Part</th>
+    <th scope="col" class="model">{{ view.column }}</th>
+    {% if view.has_quantity %}<th scope="col" class="qty">Qty</th>{% endif %}
+    <th scope="col" class="from">Get it from</th>
+  </tr></thead>
+  {% for g in view.groups %}
+  <tbody>
+    {% if g.show_title %}<tr class="group"><th scope="rowgroup" colspan="{% if view.has_quantity %}4{% else %}3{% endif %}">{{ g.title }}</th></tr>{% endif %}
+    {% for i in g.items %}
+    {% if i.parts %}
+    {% for p in i.parts %}
+    <tr class="{% if forloop.first %}first{% else %}more{% endif %}"{% if forloop.first and not i.has_detail %} id="{{ i.id }}"{% endif %}>
+      {% if forloop.first %}<th scope="row" class="role"{% if i.role_span > 1 %} rowspan="{{ i.role_span }}"{% endif %}>{% if i.has_detail %}<a href="#{{ i.id }}">{{ i.role|inline_md }}</a>{% else %}{{ i.role|inline_md }}{% endif %}{% if i.note %}<span class="row-note{% if i.note_span %} row-note-split{% endif %}">{{ i.note|inline_md }}</span>{% endif %}</th>
+      {% elif forloop.counter == 2 and i.note_span %}<td class="role-note" aria-hidden="true"{% if i.note_span > 1 %} rowspan="{{ i.note_span }}"{% endif %}><span class="row-note">{{ i.note|inline_md }}</span></td>{% endif %}
+      <td class="model">{% if not forloop.first %}<span class="or">{% if i.mode == "selected" %}and{% else %}or{% endif %}</span> {% endif %}{{ p.name|inline_md }}{% if p.example %} <span class="equiv">or equivalent</span>{% endif %}</td>
+      {% if view.has_quantity and forloop.first %}<td class="qty{% if i.quantity == "1" %} one{% endif %}"{% if i.parts|length > 1 %} rowspan="{{ i.parts|length }}"{% endif %}>{{ i.quantity }}</td>{% endif %}
+      <td class="from">{% for s in p.suppliers %}<a href="{{ s.url }}" target="_blank" rel="noopener">{{ s.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</td>
+    </tr>
+    {% endfor %}
+    {% else %}
+    <tr class="first"{% if not i.has_detail %} id="{{ i.id }}"{% endif %}>
+      <th scope="row" class="role">{% if i.has_detail %}<a href="#{{ i.id }}">{{ i.role|inline_md }}</a>{% else %}{{ i.role|inline_md }}{% endif %}{% if i.note %}<span class="row-note">{{ i.note|inline_md }}</span>{% endif %}</th>
+      <td class="model none">Not specified</td>
+      {% if view.has_quantity %}<td class="qty{% if i.quantity == "1" %} one{% endif %}">{{ i.quantity }}</td>{% endif %}
+      <td class="from"></td>
+    </tr>
+    {% endif %}
+    {% endfor %}
+  </tbody>
+  {% endfor %}
+</table>
+
+{% for g in view.groups %}{% if g.has_detail %}
+<section class="system-group">
+  {% if view.grouped and g.show_title %}<h2 class="system-group-title">{{ g.title }}</h2>{% endif %}
+  {% for i in g.items %}{% if i.has_detail %}
+  <section class="component" id="{{ i.id }}">
+    {% if view.grouped and g.show_title %}<h3>{{ i.role|inline_md }}</h3>{% else %}<h2>{{ i.role|inline_md }}</h2>{% endif %}
+    {% if i.description %}<p>{{ i.description|inline_md }}</p>{% endif %}
+    {% if i.requirements %}
+    <p class="specs-cap">Requirements</p>
+    <dl class="specs">{% for label, value in i.requirements %}<dt>{{ label|inline_md }}</dt><dd>{{ value|inline_md }}</dd>{% endfor %}</dl>
+    {% endif %}
+    {% if i.suppliers %}<p class="part-from">Get it from {% for s in i.suppliers %}<a href="{{ s.url }}" target="_blank" rel="noopener">{{ s.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+    {% for p in i.parts %}{% include "parody_web/_part.html" with part=p first=forloop.first mode=i.mode tagged=i.alternatives %}{% endfor %}
+    {% if i.alternatives %}
+    <div class="alternatives">
+      <p class="specs-cap">Alternatives</p>
+      {% for p in i.alternatives %}{% include "parody_web/_part.html" with part=p first=True alternative=True %}{% endfor %}
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}{% endfor %}
+</section>
+{% endif %}{% endfor %}
+</div>
 {% endblock %}

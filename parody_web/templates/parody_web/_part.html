@@ -1,0 +1,14 @@
+{% load parody_web %}{% comment %}
+One part on a systems page: its name, the specific systems that use it, its
+description, setup links and specifications. An alternative also names its
+suppliers, since the parts list above shows only the parts in use.
+Context: part, first, mode, alternative, tagged (name the specific systems
+that use it, when there are alternatives to tell it from).
+{% endcomment %}
+<div class="part{% if part.used_by %} part-used{% endif %}{% if alternative %} part-alt{% endif %}">
+  <p class="part-name">{% if not first %}<span class="or">{% if mode == "selected" %}and{% else %}or{% endif %}</span> {% endif %}{{ part.name|inline_md }}{% if tagged %}{% for v in part.used_by %} <span class="part-tag">{{ v }}</span>{% endfor %}{% endif %}{% if part.example %} <span class="equiv">or equivalent</span>{% endif %}</p>
+  {% if part.description %}<p>{{ part.description|inline_md }}</p>{% endif %}
+  {% for s in part.setup %}<p class="part-setup">Setup: {{ s|inline_md }}</p>{% endfor %}
+  {% if part.fields %}<dl class="specs">{% for label, value in part.fields %}<dt>{{ label|inline_md }}</dt><dd>{{ value|inline_md }}</dd>{% endfor %}</dl>{% endif %}
+  {% if alternative and part.suppliers %}<p class="part-from">Get it from {% for s in part.suppliers %}<a href="{{ s.url }}" target="_blank" rel="noopener">{{ s.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+</div>

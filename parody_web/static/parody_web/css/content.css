@@ -120,12 +120,134 @@ table:not(.notes-table) th, table:not(.notes-table) td { border: 1px solid var(-
 /* hardware systems / parts catalog */
 .version-list-item { margin: .15rem 0 .15rem 1rem; font-size: .95rem; }
 .get-cell-placeholder { color: var(--ink-faint); }
-section.component { border-top: 1px solid var(--rule-faint); margin-top: 1.5rem; }
-table.specs { font-family: var(--font-display); font-size: .9rem; }
-table.specs th { text-align: left; font-weight: 600; color: var(--ink-muted);
-    background: var(--paper-sunk); white-space: nowrap; vertical-align: top; }
-p.suppliers { font-family: var(--font-display); font-size: .9rem; }
-.choices details { margin: .3rem 0; }
+
+/* ---- systems pages (/systems/<version>/) ----------------------------------
+   One page per system: a header, the specific system the labs use (T1a) with
+   its setup link, the parts list, then details only for the parts that have
+   more to say. The parts list is the page's one strong element — set like the
+   parts list on a drawing: a heavy rule under the column heads, one row per
+   part, model numbers in the typewriter face. Everything else stays quiet. */
+.system-page > h1 { margin-bottom: var(--s2); }
+.system-lede { font-size: var(--fs-lg); color: var(--ink-muted); margin: 0 0 var(--s2);
+    max-width: var(--measure); }
+.system-others { font-size: var(--fs-sm); color: var(--ink-faint); margin: 0 0 var(--s6); }
+
+.system-config { max-width: 40rem; margin: 0 0 var(--s7); padding: var(--s3) var(--s4);
+    border-left: 3px solid var(--accent); background: var(--accent-wash); }
+.system-config p { margin: 0 0 var(--s2); }
+.system-config p:last-child { margin-bottom: 0; }
+.system-config-head { font-family: var(--font-display); font-weight: 700; }
+.system-config-release { font-weight: 400; color: var(--ink-muted); }
+.system-config-setup a { font-family: var(--font-display); font-weight: 700; }
+
+table.parts-list { width: 100%; border-collapse: collapse; margin: var(--s3) 0 var(--s7);
+    font-size: .95rem; line-height: 1.4; }
+table.parts-list th, table.parts-list td { border: 0; padding: .5rem 1rem .5rem 0;
+    text-align: left; vertical-align: top; background: none; }
+table.parts-list :is(th, td):last-child { padding-right: 0; }
+table.parts-list thead th { font-family: var(--font-display); font-size: var(--fs-sm);
+    font-weight: 700; color: var(--ink-muted); padding-bottom: .4rem;
+    border-bottom: 2px solid var(--rule-strong); }
+table.parts-list thead th.role { width: 28%; }
+table.parts-list thead th.model { width: 40%; }
+table.parts-list tbody tr.first { border-top: 1px solid var(--rule); }
+table.parts-list tbody tr.group + tr.first,
+table.parts-list tbody:first-of-type tr.first:first-child { border-top: 0; }
+table.parts-list tr.group th { font-family: var(--font-display); font-size: var(--fs-sm);
+    font-weight: 700; color: var(--ink); padding: var(--s5) 0 .3rem;
+    border-bottom: 1px solid var(--rule-mid); }
+table.parts-list tbody:first-of-type tr.group th { padding-top: var(--s3); }
+table.parts-list tr.more :is(th, td) { padding-top: 0; }
+table.parts-list th.role { font-weight: 400; }
+table.parts-list .row-note { display: block; margin-top: .15rem; font-size: var(--fs-sm);
+    line-height: 1.4; color: var(--ink-muted); }
+/* a note beside several parts shows in the cell under the name (hidden from
+   screen readers, which read the copy in the name's cell instead) */
+table.parts-list .row-note-split { position: absolute; width: 1px; height: 1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+table.parts-list td.role-note .row-note { margin-top: -.35rem; }
+/* the part's name leads to its details below: a link, but in the ink colour
+   so the column reads as names, not as a column of links */
+table.parts-list th.role a { color: var(--ink); text-decoration: underline;
+    text-decoration-color: var(--rule-mid); text-underline-offset: .2em; }
+table.parts-list th.role a:hover { color: var(--accent); text-decoration-color: currentColor; }
+table.parts-list td.model { font-family: var(--font-display); overflow-wrap: anywhere; }
+table.parts-list .qty { text-align: right; white-space: nowrap; width: 3rem;
+    font-family: var(--font-display); font-variant-numeric: tabular-nums; }
+table.parts-list td.from { font-size: var(--fs-sm); }
+table.parts-list td.none { font-family: var(--font-body); font-style: italic; color: var(--ink-faint); }
+.system-page .or, .system-page .equiv { font-family: var(--font-body); font-style: italic;
+    font-weight: 400; color: var(--ink-muted); white-space: nowrap; }
+
+/* a narrow screen: each part becomes a short block (role, then model and
+   quantity, then where to get it); the column heads are read, not seen */
+@media (max-width: 40rem) {
+  table.parts-list thead { position: absolute; width: 1px; height: 1px; overflow: hidden;
+      clip-path: inset(50%); white-space: nowrap; }
+  table.parts-list, table.parts-list tbody, table.parts-list tr,
+  table.parts-list th, table.parts-list td { display: block; width: auto; }
+  table.parts-list tbody tr.first { padding-top: .4rem; }
+  table.parts-list tbody tr.first:not(.group) { border-top: 1px solid var(--rule); }
+  table.parts-list tr :is(th, td) { padding: 0 0 .15rem; }
+  table.parts-list tr.group th { padding: var(--s5) 0 .3rem; }
+  table.parts-list .qty { text-align: left; width: auto; color: var(--ink-muted);
+      font-size: var(--fs-sm); }
+  table.parts-list td.qty::before { content: "Qty "; }
+  table.parts-list td.qty.one { display: none; }
+  table.parts-list td.from:empty { display: none; }
+  /* stacked, the note stays under the name, ahead of the parts */
+  table.parts-list .row-note-split { position: static; width: auto; height: auto;
+      overflow: visible; clip-path: none; white-space: normal; }
+  table.parts-list td.role-note { display: none; }
+  table.parts-list tbody tr:last-child { padding-bottom: .4rem; }
+}
+
+/* each subsystem (or, in a system without subsystems, each part) opens
+   under the same heavy rule as the parts list's column heads */
+.system-group { margin-top: var(--s7); padding-top: var(--s1);
+    border-top: 2px solid var(--rule-strong); }
+.system-group > h2.system-group-title { margin: var(--s3) 0 0; }
+.system-page section.component { max-width: 40rem; margin: var(--s5) 0 0;
+    scroll-margin-top: var(--s4); }
+.system-group > section.component:first-child { margin-top: var(--s3); }
+.system-page section.component > :is(h2, h3) { margin: 0 0 var(--s2); }
+.system-page section.component:target > :is(h2, h3) { color: var(--accent-ink); }
+.specs-cap { font-family: var(--font-display); font-size: var(--fs-sm); font-weight: 700;
+    color: var(--ink-muted); margin: var(--s4) 0 var(--s1); }
+dl.specs { display: grid; grid-template-columns: minmax(9rem, 2fr) 3fr; margin: 0 0 var(--s3);
+    font-size: .95rem; line-height: 1.45; border-top: 1px solid var(--rule); }
+dl.specs dt, dl.specs dd { margin: 0; padding: .35rem 0; border-bottom: 1px solid var(--rule); }
+dl.specs dt { color: var(--ink-muted); padding-right: var(--s4); }
+dl.specs dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+@media (max-width: 30rem) {
+  dl.specs { grid-template-columns: 1fr; }
+  dl.specs dt { border-bottom: 0; padding-bottom: 0; }
+}
+.part { margin: var(--s4) 0; padding: .15rem 0 .15rem var(--s4);
+    border-left: 2px solid var(--rule-mid); }
+.part.part-used { border-left-color: var(--accent); }
+.part > :last-child { margin-bottom: 0; }
+.part-name { font-family: var(--font-display); font-weight: 700; margin: 0 0 var(--s2); }
+.part-tag { font-family: var(--font-display); font-size: var(--fs-xs); font-weight: 700;
+    color: var(--accent-ink); background: var(--accent-wash); border: 1px solid var(--accent-soft);
+    border-radius: 3px; padding: 0 .35em; margin-left: .25em; vertical-align: .12em; }
+.part-setup { font-weight: 700; }
+.part-from { font-size: var(--fs-sm); }
+.alternatives { margin-top: var(--s5); }
+.alternatives .part { border-left-style: dashed; }
+.alternatives .part-name { font-weight: 400; }
+
+/* the home page's systems block: one entry per system, beside each other when
+   there is room, set like the contents below it */
+.home-systems { margin: var(--s6) 0 var(--s6); }
+.home-systems ul { list-style: none; margin: 0; padding: 0; display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--s3) var(--s5); }
+.home-systems li { margin: 0; padding: var(--s2) 0 0; }
+.home-systems li > a:first-child { font-family: var(--font-display); font-weight: 700; }
+.home-systems li p { margin: .2rem 0 0; font-size: .95rem; color: var(--ink-muted); line-height: 1.45; }
+.home-systems .home-system-setup { margin-top: var(--s2); }
+.home-systems .home-system-setup a { font-family: var(--font-display); font-size: var(--fs-sm);
+    font-weight: 700; color: var(--accent); }
 
 /* example environments (::: {.example}): a subtle [ … ] bracket box mirroring
    the print book's boxed examples. The left/right sides are full-height rules;

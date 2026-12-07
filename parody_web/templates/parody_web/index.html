@@ -37,6 +37,22 @@
 
 {% include "parody_web/_home_extra.html" %}
 
+{% if systems_list %}
+<section class="home-systems" id="systems" aria-labelledby="home-systems-cap">
+  <h2 class="toc-cap" id="home-systems-cap">Systems</h2>
+  <hr class="toc-rule">
+  <ul>
+  {% for s in systems_list %}
+    <li>
+      <a href="{% systems_url book s.version %}">{{ s.title|default:s.version }}</a>
+      {% if s.description %}<p>{{ s.description|inline_md }}</p>{% endif %}
+      {% for cfg in s.configurations %}{% if cfg.setup %}<p class="home-system-setup"><a href="{{ cfg.setup }}">Set up {{ cfg.version }}</a></p>{% endif %}{% endfor %}
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 <form class="search-form" action="{% url 'parody_web:search' %}" method="get" role="search">
   <input type="search" name="q" placeholder="Search inside the book…" aria-label="Search inside the book">
   <button type="submit">Search</button>
@@ -73,15 +89,6 @@
   </details>
   {% endfor %}
 </div>
-
-{% if systems_list %}
-<h2>Systems</h2>
-<ul class="toc">
-{% for s in systems_list %}
-  <li><a href="{% systems_url book s.version %}">{{ s.title }}</a> — parts &amp; suppliers</li>
-{% endfor %}
-</ul>
-{% endif %}
 
 <p class="note">A partial web edition — selected sections are free to read; the
 rest are previews. Get the full book from the publisher (above).

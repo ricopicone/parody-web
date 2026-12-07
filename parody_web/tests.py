@@ -2377,7 +2377,7 @@ class SystemsTests(TestCase):
 
     def test_index_links_to_systems(self):
         r = self.client.get("/")
-        self.assertContains(r, "<h2>Systems</h2>", html=True)
+        self.assertContains(r, '<h2 class="toc-cap" id="home-systems-cap">Systems</h2>', html=True)
         self.assertNotContains(r, "Hardware systems")
         self.assertContains(r, "/systems/T1/")
 
@@ -2389,7 +2389,7 @@ class SystemsTests(TestCase):
         _import()  # demo-book, no parts
         with override_settings(BOOK_SLUG="demo-book"):
             r = self.client.get("/")
-            self.assertNotContains(r, "<h2>Systems</h2>", html=True)
+            self.assertNotContains(r, 'id="home-systems-cap"')
             self.assertEqual(self.client.get("/systems/T1/").status_code, 404)
 
 
