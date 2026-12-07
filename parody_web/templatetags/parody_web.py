@@ -242,3 +242,37 @@ def account(context):
         "initial": accounts.initial(user),
         "avatar": accounts.avatar_url(user),
     }
+
+
+# versions.yaml writes the parts' text in markdown: links ([text](url), with
+# an optional {attrs} block after them), math ($...$) and code (`...`).
+_MD_LINK_RE = re.compile(r"\[([^\]\n]+)\]\(([^)\s]+)\)(?:\{[^}\n]*\})?")
+_MD_MATH_RE = re.compile(r"\$([^$\n]+)\$")
+_MD_CODE_RE = re.compile(r"`([^`\n]+)`")
+_SAFE_HREF_RE = re.compile(r"^(?:https?://|/|#)", re.I)
+
+
+@register.filter
+def inline_md(value):
+    """The parts list's markdown as HTML: links, math for MathJax (\\( \\)),
+    and code. Everything else is escaped first, so only these three make
+    markup. A link whose target is not http(s), a path or an anchor stays
+    text."""
+    s = str(conditional_escape("" if value is None else value))
+    codes = []
+
+    def code(m):
+        codes.append(f"<code>{m.group(1)}</code>")
+        return f"\x00{len(codes) - 1}\x00"
+
+    def link(m):
+        text, href = m.group(1), m.group(2)
+        if not _SAFE_HREF_RE.match(href):
+            return m.group(0)
+        return f'<a href="{href}">{text}</a>'
+
+    s = _MD_CODE_RE.sub(code, s)
+    s = _MD_LINK_RE.sub(link, s)
+    s = _MD_MATH_RE.sub(lambda m: f"\\({m.group(1)}\\)", s)
+    s = re.sub(r"\x00(\d+)\x00", lambda m: codes[int(m.group(1))], s)
+    return mark_safe(s)

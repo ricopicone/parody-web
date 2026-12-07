@@ -2393,6 +2393,58 @@ class SystemsTests(TestCase):
             self.assertEqual(self.client.get("/systems/T1/").status_code, 404)
 
 
+MARKUP_PARTS_ARTIFACT = json.loads(json.dumps(PARTS_ARTIFACT))
+_mc = MARKUP_PARTS_ARTIFACT["parts"][0]["components"][0]
+_mc["description"] = "Keys in a $4 \\times 4$ matrix. <script>x()</script>"
+_mc["specs"] = [
+    ["Datasheet", "[link](https://example.com/ds.pdf)"],
+    ["Breakout board", "Motherboard [486400](https://example.com/mb){target=\"_blank\"}"],
+    ["Rotor inertia (kg$\\cdot$m$^2$)", "11e-7"],
+    ["Max current (A, $< 4$ seconds)", "6"],
+    ["Variable name", "`display_baud`"],
+    ["Bad link", "[click](javascript:alert(1))"],
+]
+_mc["choices"][0]["fields"] = [["Setup", "[instructions](/ef#grayhill-88bb2-setup)"]]
+
+
+@override_settings(BOOK_SLUG="pbook")
+class SystemsMarkupTests(TestCase):
+    """versions.yaml writes links, math and code in markdown: the systems
+    page shows them as links, math and code, and escapes everything else."""
+
+    def setUp(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d, "a.json")
+            p.write_text(json.dumps(MARKUP_PARTS_ARTIFACT))
+            call_command("import_artifact", str(p), "--slug", "pbook")
+        self.r = Client().get("/systems/T1/")
+
+    def test_markdown_links_are_links(self):
+        self.assertContains(self.r, '<a href="https://example.com/ds.pdf">link</a>', html=True)
+        self.assertContains(self.r, '<a href="/ef#grayhill-88bb2-setup">instructions</a>', html=True)
+        self.assertNotContains(self.r, "](https://example.com/ds.pdf)")
+
+    def test_link_attributes_are_dropped(self):
+        self.assertContains(self.r, '<a href="https://example.com/mb">486400</a>', html=True)
+        self.assertNotContains(self.r, "_blank&quot;}")
+        self.assertNotContains(self.r, '{target=')
+
+    def test_math_is_delimited_for_mathjax(self):
+        self.assertContains(self.r, r"\(4 \times 4\)")
+        self.assertContains(self.r, r"Rotor inertia (kg\(\cdot\)m\(^2\))")
+        self.assertContains(self.r, r"\(&lt; 4\)")
+
+    def test_code_is_code(self):
+        self.assertContains(self.r, "<code>display_baud</code>", html=True)
+
+    def test_html_stays_escaped(self):
+        self.assertNotContains(self.r, "<script>x()</script>")
+        self.assertContains(self.r, "&lt;script&gt;x()&lt;/script&gt;")
+
+    def test_a_javascript_link_is_not_a_link(self):
+        self.assertNotContains(self.r, 'href="javascript:')
+
+
 def _draft_artifact(edition_id, title, default, draft, body):
     return {
         "schema_version": 2, "slug": "dbook", "title": "D Book",

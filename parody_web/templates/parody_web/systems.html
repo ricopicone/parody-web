@@ -10,7 +10,7 @@
   › {{ system.title }}</nav>
 
 <h1>{{ system.title }}</h1>
-{% if system.description %}<p>{{ system.description }}</p>{% endif %}
+{% if system.description %}<p>{{ system.description|inline_md }}</p>{% endif %}
 
 {% if systems_list|length > 1 %}
 <p class="note">Systems:
@@ -22,12 +22,12 @@
 <section class="component" id="{{ c.subsystem }}">
   <h2>{% if c.name %}{{ c.name }}{% else %}{{ c.subsystem_title }}{% endif %}
     {% if c.kind %}<span class="note">— {{ c.kind }}</span>{% endif %}</h2>
-  {% if c.description %}<p>{{ c.description }}</p>{% endif %}
+  {% if c.description %}<p>{{ c.description|inline_md }}</p>{% endif %}
   {% if c.quantity %}<p class="note">Quantity: {{ c.quantity }}</p>{% endif %}
 
   {% if c.specs %}
   <table class="specs">
-    {% for label, value in c.specs %}<tr><th>{{ label }}</th><td>{{ value }}</td></tr>{% endfor %}
+    {% for label, value in c.specs %}<tr><th>{{ label|inline_md }}</th><td>{{ value|inline_md }}</td></tr>{% endfor %}
   </table>
   {% endif %}
 
@@ -42,8 +42,8 @@
     {% for ch in c.choices %}
     <details{% if forloop.first %} open{% endif %}>
       <summary>{{ ch.name }}{% if ch.kind == "specific" %} <span class="note">(recommended)</span>{% endif %}</summary>
-      {% if ch.description %}<p>{{ ch.description }}</p>{% endif %}
-      {% if ch.fields %}<table class="specs">{% for label, value in ch.fields %}<tr><th>{{ label }}</th><td>{{ value }}</td></tr>{% endfor %}</table>{% endif %}
+      {% if ch.description %}<p>{{ ch.description|inline_md }}</p>{% endif %}
+      {% if ch.fields %}<table class="specs">{% for label, value in ch.fields %}<tr><th>{{ label|inline_md }}</th><td>{{ value|inline_md }}</td></tr>{% endfor %}</table>{% endif %}
       {% if ch.suppliers %}<p class="suppliers">Suppliers:
         {% for sup in ch.suppliers %}<a href="{{ sup.url }}" target="_blank" rel="noopener">{{ sup.name }}</a>{% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}
     </details>
