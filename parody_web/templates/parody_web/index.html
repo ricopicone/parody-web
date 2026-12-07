@@ -35,6 +35,8 @@
   </div>
 </div>
 
+{% include "parody_web/_home_extra.html" %}
+
 <form class="search-form" action="{% url 'parody_web:search' %}" method="get" role="search">
   <input type="search" name="q" placeholder="Search inside the book…" aria-label="Search inside the book">
   <button type="submit">Search</button>

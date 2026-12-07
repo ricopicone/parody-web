@@ -3225,6 +3225,32 @@ class OverlayIncludeTests(TestCase):
         self.assertIn("HOSTFOOT", html)
 
 
+class HomeIncludeTests(TestCase):
+    """A host adds its own block to the home page (a setup link, a notice) by
+    shadowing one empty partial, the same way as the section partials."""
+
+    def setUp(self):
+        _import()
+
+    def test_empty_partial_renders_nothing_by_default(self):
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, "HOSTHOME")
+        self.assertNotContains(r, 'class="home-extra"')
+
+    def test_host_override_is_injected_above_the_search(self):
+        with tempfile.TemporaryDirectory() as d:
+            pw = Path(d, "parody_web")
+            pw.mkdir()
+            (pw / "_home_extra.html").write_text(
+                "<p>HOSTHOME {{ book.slug }}</p>")
+            templates = [dict(settings.TEMPLATES[0], DIRS=[d])]
+            with override_settings(TEMPLATES=templates):
+                html = self.client.get("/").content.decode()
+        self.assertIn("HOSTHOME demo-book", html)
+        self.assertLess(html.index("HOSTHOME"), html.index('class="search-form"'))
+
+
 # A dotted path has to name something importable, so the resolvers the tests
 # point PARODY_WEB_BOOK_RESOLVER at are module-level functions, not closures.
 

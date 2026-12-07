@@ -258,6 +258,22 @@ Each receives the full section context: `book`, `chapter`, `section`,
 <script src="{% static 'courses/annotate.js' %}"></script>
 ```
 
+### The home page
+
+The home page has one partial of the same kind, between the book's hero and
+the search box:
+
+| partial | position | intended for |
+|---|---|---|
+| `parody_web/_home_extra.html` | under the hero | a setup link, a notice for the term |
+
+It receives `book`, `chapters`, `systems_list` and `public`.
+
+```html
+{# yourapp/templates/parody_web/_home_extra.html #}
+<p class="home-extra"><a href="/d1a-setup">Set up the development system</a></p>
+```
+
 ### The full-window PDF view
 
 The PDF reader at `…/pdf/view/` has three more, and they work the same way:
