@@ -981,8 +981,15 @@ def table_export(request, chapter_slug, section_slug, table_id):
     book, _editions = _resolve_book(request)
     section = get_object_or_404(
         Section, book=book, chapter__slug=chapter_slug, slug=section_slug)
-    if not get_policy().can_view_section(request, section):
+    policy = get_policy()
+    if not policy.can_view_section(request, section):
         raise Http404("section not available")
+    # A preview section is a teaser on its page; its table's caption, headings,
+    # row labels and pre-filled cells are the text, so they are not exportable
+    # either. 404, the same as an unknown table, so the table's existence is
+    # not confirmed — and before the sign-in check, for the same reason.
+    if policy.section_is_preview(request, section):
+        raise Http404("no such table in this section")
     if not request.user.is_authenticated:
         return JsonResponse({"error": "sign in to download your table"}, status=401)
     if table_id not in editable_tables.table_ids(section.html or ""):
@@ -1017,6 +1024,8 @@ def tables_export(request):
         if not editable_tables.has_tables(section.html or ""):
             continue
         if not policy.can_view_section(request, section):
+            continue
+        if policy.section_is_preview(request, section):
             continue
         values = editable_tables.stored_values(request.user, book, section)
         for table_id in editable_tables.table_ids(section.html or ""):
