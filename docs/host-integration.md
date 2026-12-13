@@ -58,10 +58,11 @@ than at first render.
 |---|---|---|
 | `is_owner(request)` | is this the book's owner? | `request.user.is_authenticated` |
 | `can_view_drafts(request)` | may they see chapters/sections marked draft? | `is_owner(...)` |
+| `reads_full_text(request)` | may they read the full text of in-print (`preview`) sections, with no teaser? Separate from `is_owner` so a host can admit instructors without making them owners (who also see draft editions via `can_view_drafts`) | `is_owner(...)` |
 | `can_view_staff_notes(request)` | may they see `.staff-only` blocks inside content they are otherwise allowed? | `is_owner(...)` |
 | `can_view_answer_key(request, section)` | has this student earned the answers to this section's blanks (see *The answer key*)? | `False` |
 | `can_view_section(request, section)` | may they have this page at all? | `True` |
-| `section_is_preview(request, section)` | show a teaser instead of the full text? | `section.preview and not is_owner(...)` |
+| `section_is_preview(request, section)` | show a teaser instead of the full text? | `section.preview and not reads_full_text(...)` |
 | `can_view_solution(request, section, exercise_id)` | may they read this solution? | `is_owner(...)` |
 | `solution_denied_context(request, section, exercise_id)` | what does the refusal page say? | `{"available_after": None, "message": …}` |
 

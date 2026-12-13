@@ -33,7 +33,7 @@ the page reads "Voltage dividers" while the contents beside it read
     <p><strong>This is a preview.</strong> Read the full book in print or ebook —
       {% if ed.url_publisher %}<a href="{{ ed.url_publisher }}">get it from {{ ed.publisher|default:"the publisher" }}</a>{% else %}available from the publisher{% endif %}{% if ed.isbn %} (ISBN {{ ed.isbn }}){% endif %}.</p>
     {% endwith %}
-    <p class="note">Instructor with access? <a href="{% url 'login' %}?next={{ next_path|urlencode }}">Instructor login</a>.</p>
+    {% include "parody_web/_preview_note.html" %}
   </div>
 {% else %}
   {% include "parody_web/_answers_toggle.html" %}

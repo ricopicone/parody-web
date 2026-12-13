@@ -90,13 +90,13 @@ def visible_chapters(book, request):
 def _resolve_book(request):
     """Select the edition to serve (from ?ed=<id>) and the visible roster.
 
-    Draft editions are owner-only: hidden from the public switcher, skipped for
+    Draft editions are for those who can_view_drafts: hidden from the public switcher, skipped for
     the public default, and 404 for anonymous visitors. With no ?ed=, serve the
     default edition (flagged, else the latest by order) among the visible ones."""
     everything = _editions(_book_slug(request))
     if not everything:
         raise Http404("no book imported")
-    owner = _is_owner(request)
+    owner = _can_view_drafts(request)
     visible = everything if owner else [b for b in everything if not b.draft]
     edition_id = request.GET.get("ed") if request else None
     if edition_id:
@@ -208,7 +208,7 @@ def _resolve_code(request, code):
     code = (code or "").strip().lstrip("#").lower()
     if not code:
         return None
-    owner = _is_owner(request)
+    owner = _can_view_drafts(request)
     editions = [b for b in _editions(_book_slug(request)) if owner or not b.draft]
     # newest edition first ("latest that still has it")
     for book in sorted(editions, key=lambda b: b.edition_order, reverse=True):
@@ -236,7 +236,7 @@ def _resolve_code(request, code):
 
 def index(request):
     book, editions = _resolve_book(request)
-    public = not _is_owner(request)
+    public = not get_policy().reads_full_text(request)
     chapters = []
     for ch in visible_chapters(book, request):
         sections = visible_sections(ch, request)
@@ -387,7 +387,7 @@ def search(request):
         results.sort(key=lambda r: -r["count"])
     return render(request, "parody_web/search.html", {
         "book": book, "editions": editions, "q": q, "results": results,
-        "ed_query": edq, "public": not _is_owner(request),
+        "ed_query": edq, "public": not get_policy().reads_full_text(request),
         "meta_description": f"Search inside {book.title}.",
         "canonical_url": request.build_absolute_uri(request.path)})
 
@@ -410,7 +410,7 @@ def chapter_detail(request, chapter_slug):
             return redirect(target)
         raise Http404(f"no chapter {chapter_slug!r}")
     policy = get_policy()
-    public = not policy.is_owner(request)
+    public = not policy.reads_full_text(request)
 
     sections = visible_sections(chapter, request)
     # The lead-in section (slug "lead-in") is intro prose shown above the

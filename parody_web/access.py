@@ -46,6 +46,16 @@ class DefaultPolicy:
         """
         return self.is_owner(request)
 
+    def reads_full_text(self, request):
+        """May this reader read the full text of in-print (`preview`) sections?
+
+        Separate from is_owner so a host can admit some readers (approved
+        instructors, say) to the in-print text without making them the book's
+        owner, who also sees draft editions (see can_view_drafts).
+
+        Defaults to is_owner, so existing hosts are unchanged.
+        """
+        return self.is_owner(request)
 
     def can_view_staff_notes(self, request):
         """May this reader see `.staff-only` blocks — marking guidance, answer
@@ -90,7 +100,7 @@ class DefaultPolicy:
 
         This is `Section.preview` — in print, but not fully online.
         """
-        return bool(section.preview) and not self.is_owner(request)
+        return bool(section.preview) and not self.reads_full_text(request)
 
     def can_view_solution(self, request, section, exercise_id):
         """May this reader read the worked solution to one exercise?"""
