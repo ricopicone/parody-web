@@ -90,3 +90,80 @@ class DefaultPolicyUnchangedTests(TestCase):
         r = c.get("/ch/licensed/")
         self.assertContains(r, "DEEPTAILMARKER")
         self.assertNotContains(r, "signin-gate")
+
+
+class NoDraftsPolicy(DefaultPolicy):
+    """Owner (full text) but no drafts: is_owner True, can_view_drafts False."""
+
+    def is_owner(self, request):
+        return bool(request and request.user.is_authenticated)
+
+    def can_view_drafts(self, request):
+        return False
+
+
+class DraftsOnlyPolicy(DefaultPolicy):
+    """Sees drafts, not the owner: can_view_drafts True, is_owner False."""
+
+    def is_owner(self, request):
+        return False
+
+    def can_view_drafts(self, request):
+        return bool(request and request.user.is_authenticated)
+
+
+def _import_draft_default():
+    """ed2 is a draft AND flagged default; it alone holds the code `zz9`."""
+    for edition_id, title, default, draft in (
+            ("ed1", "First", False, False), ("ed2", "Second", True, True)):
+        art = _draft_artifact(edition_id, title, default, draft,
+                              f"{edition_id} body")
+        if edition_id == "ed2":
+            art["chapters"][0]["sections"].append({
+                "title": "Secret", "slug": "secret", "hash": "zz9",
+                "html": "<p>draft only</p>"})
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d, "a.json")
+            p.write_text(json.dumps(art))
+            call_command("import_artifact", str(p), "--slug", "dbook")
+
+
+class _DraftSplitBase(TestCase):
+    def setUp(self):
+        _import_draft_default()
+        self.c = Client()
+        self.c.force_login(get_user_model().objects.create_user("u", password="pw"))
+
+
+@override_settings(BOOK_SLUG="dbook",
+                   PARODY_WEB_ACCESS_POLICY="parody_web.tests_full_text.NoDraftsPolicy")
+class OwnerWithoutDraftsTests(_DraftSplitBase):
+    def test_draft_edition_is_404(self):
+        self.assertEqual(self.c.get("/?ed=ed2").status_code, 404)
+
+    def test_switcher_omits_draft_and_default_is_not_the_draft(self):
+        r = self.c.get("/ch/overview/")
+        self.assertContains(r, "ed1 body")
+        self.assertNotContains(r, "ed2 body")
+        self.assertNotContains(r, "ed=ed2")
+        self.assertNotContains(r, "in development")
+
+    def test_code_only_in_draft_edition_does_not_resolve(self):
+        self.assertEqual(self.c.get("/zz9").status_code, 404)
+
+
+@override_settings(BOOK_SLUG="dbook",
+                   PARODY_WEB_ACCESS_POLICY="parody_web.tests_full_text.DraftsOnlyPolicy")
+class DraftViewerNotOwnerTests(_DraftSplitBase):
+    def test_draft_edition_is_served(self):
+        self.assertEqual(self.c.get("/?ed=ed2").status_code, 200)
+
+    def test_default_is_the_draft_and_switcher_lists_it(self):
+        r = self.c.get("/ch/overview/")
+        self.assertContains(r, "ed2 body")
+        self.assertContains(r, "in development")
+
+    def test_code_only_in_draft_edition_resolves(self):
+        r = self.c.get("/zz9")
+        self.assertEqual(r.status_code, 302)
+        self.assertIn("/ch/secret/", r["Location"])
