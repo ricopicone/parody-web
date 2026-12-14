@@ -18,7 +18,9 @@ stores them decides what to do with the flag.
 import html as _html
 import re
 
-from .models import BookTarget, Section
+from django.db.models import Q
+
+from .models import Book, BookTarget, Section
 from .staffonly import strip_staff_only
 
 #: Rows whose key is longer than this are skipped; the host's column is bounded.
@@ -203,3 +205,130 @@ def store_targets(book, rows):
             section=sections.get((r["chapter_slug"], r["section_slug"])))
         for r in rows])
     return len(rows)
+
+
+# ---- Lookups: what a host app calls to render, search and match references.
+
+_TOKEN_RE = re.compile(r"[^\W\d_]+|\d[\d.]*")
+_NUMBER_RE = re.compile(r"\d[\d.]*[a-z]?")
+_WORD_RE = re.compile(r"[^\W\d_]+")
+
+
+def _slug(book_slug):
+    from . import books
+    return book_slug or books.resolve_slug(None)
+
+
+def released_editions(book_slug=None):
+    """The book's released (non-draft) editions, in `edition_order`."""
+    return list(Book.objects.filter(slug=_slug(book_slug), draft=False)
+                .order_by("edition_order"))
+
+
+def edition_name(book):
+    """The short name of an edition: the text in the last parentheses of its
+    title ("First edition (myRIO)" -> "myRIO"), else the title, else the id."""
+    title = book.edition_title or ""
+    found = re.findall(r"\(([^()]*)\)", title)
+    if found and found[-1].strip():
+        return found[-1].strip()
+    return title or book.edition_id
+
+
+def resolve(key, edition=None, book_slug=None):
+    """The BookTarget for `key` in `edition` (default edition when None), with
+    `book` and `section` loaded. When that edition is unreleased or lacks the
+    key, the newest released edition that has it. Drafts never resolve."""
+    slug = _slug(book_slug)
+    base = (BookTarget.objects.select_related("book", "section")
+            .filter(key=key, draft=False, book__slug=slug, book__draft=False))
+    if edition is None:
+        hit = base.filter(book__edition_default=True).first()
+    else:
+        hit = base.filter(book__edition_id=edition).first()
+    if hit:
+        return hit
+    return base.order_by("-book__edition_order").first()
+
+
+def search(query, limit=8, book_slug=None):
+    """Targets matching `query`, best first, at most `limit`.
+
+    A query is an optional leading word ("fig", "sec", "bode") and an optional
+    number ("4.2"); "fig4.2" gives both. The word must start a word of the
+    label or title, the number must start the label's number. Ranked: default
+    edition, exact number, word in the label, newer edition last, book order.
+    """
+    tokens = _TOKEN_RE.findall((query or "").lower())
+    word = tokens[0] if tokens and _WORD_RE.fullmatch(tokens[0]) else ""
+    num = next((t.rstrip(".") for t in tokens if t[0].isdigit()), "")
+    if not word and not num:
+        return []
+    qs = (BookTarget.objects.select_related("book", "section")
+          .filter(draft=False, book__slug=_slug(book_slug), book__draft=False))
+    if word:
+        qs = qs.filter(Q(label__icontains=word) | Q(title__icontains=word))
+    if num:
+        qs = qs.filter(label__icontains=num)
+    ranked = []
+    for t in qs:
+        label = t.label.lower()
+        number = (_NUMBER_RE.search(label) or [""])[0]
+        if num and not number.startswith(num):
+            continue
+        in_label = in_title = False
+        if word:
+            in_label = any(w.startswith(word) for w in _WORD_RE.findall(label))
+            in_title = any(w.startswith(word)
+                           for w in _WORD_RE.findall(t.title.lower()))
+            if not (in_label or in_title):
+                continue
+        exact = bool(num) and number.rstrip(".") == num
+        ranked.append(((not t.book.edition_default, not exact,
+                        bool(word) and not in_label, t.book.edition_order,
+                        t.position), t))
+    ranked.sort(key=lambda r: r[0])
+    return [t for _, t in ranked[:max(limit, 0)]]
+
+
+def targets_in(section):
+    """The keys of `section`'s stored rows (drafts left out), in book order."""
+    return list(BookTarget.objects.filter(section=section, draft=False)
+                .values_list("key", flat=True))
+
+
+def key_for_url(path, query="", fragment="", book_slug=None):
+    """(key, edition_id) for a pasted book URL, or None.
+
+    "/<chapter>/<section>/" is that section (in the `ed` edition, else the
+    default one); a fragment naming one of its stored targets narrows the key to
+    it. "/<code>" is the row with that printed code in the newest released
+    edition that has it. Solution pages and anything else give None."""
+    from urllib.parse import parse_qs
+    slug = _slug(book_slug)
+    segs = [s for s in (path or "").split("/") if s]
+    if len(segs) == 1:
+        code = segs[0].lower()
+        hit = (BookTarget.objects.select_related("book")
+               .filter(code__iexact=code, draft=False, book__slug=slug,
+                       book__draft=False)
+               .order_by("-book__edition_order").first())
+        return (hit.key, hit.book.edition_id) if hit else None
+    if len(segs) != 2:
+        return None
+    ed = (parse_qs(query or "").get("ed") or [""])[0]
+    editions = Book.objects.filter(slug=slug, draft=False)
+    book = (editions.filter(edition_id=ed).first() if ed
+            else editions.filter(edition_default=True).first())
+    if not book:
+        return None
+    sec = (Section.objects.filter(book=book, chapter__slug=segs[0],
+                                  slug=segs[1], draft=False)
+           .select_related("chapter").first())
+    if not sec:
+        return None
+    if fragment:
+        inner = f"{sec.key}#{fragment}"
+        if BookTarget.objects.filter(book=book, key=inner, draft=False).exists():
+            return inner, book.edition_id
+    return sec.key, book.edition_id

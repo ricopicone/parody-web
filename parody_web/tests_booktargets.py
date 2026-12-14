@@ -7,8 +7,9 @@ from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from parody_web.booktargets import (
-    caption_for, collect_targets, staff_only_ids)
-from parody_web.models import Book, BookTarget, Section
+    caption_for, collect_targets, edition_name, key_for_url, released_editions,
+    resolve, search, staff_only_ids, targets_in)
+from parody_web.models import Book, BookTarget, Chapter, Section
 from parody_web.numbering import number_artifact
 from parody_web.signals import book_imported
 
@@ -263,3 +264,112 @@ class StoreTargetsTests(TestCase):
         book = Book.objects.get(slug="b")
         self.assertEqual(rec.books, [book, book])
         self.assertEqual([b.draft for b in rec.books], [True, False])
+
+
+@override_settings(BOOK_SLUG="rtc")
+class LookupTests(TestCase):
+    def setUp(self):
+        self.ed1 = Book.objects.create(
+            slug="rtc", edition_id="ed1", edition_default=True, edition_order=0,
+            edition_title="First edition (myRIO)", title="RTC")
+        self.ed2 = Book.objects.create(
+            slug="rtc", edition_id="ed2", edition_order=1,
+            edition_title="Second edition (T2)", title="RTC")
+        self.pos = 0
+        self.secs = {}
+        for b in (self.ed1, self.ed2):
+            ch = Chapter.objects.create(book=b, slug="ch4", title="Four")
+            self.secs[b.edition_id] = Section.objects.create(
+                book=b, chapter=ch, slug="freq", title="Frequency", hash="q9x")
+        s1, s2 = self.secs["ed1"], self.secs["ed2"]
+        self.bode1 = self._t(self.ed1, "q9x#fig:bode", "Figure 4.2",
+                             "Bode plot of the plant", "figure", s1)
+        self.bode2 = self._t(self.ed2, "q9x#fig:bode", "Figure 5.1",
+                             "Bode plot of the plant", "figure", s2)
+        self._t(self.ed1, "q9x#eq:tf", "Equation (4.3)", "", "equation", s1)
+        self._t(self.ed1, "q9x", "Section 4.2", "Frequency response",
+                "section", s1)
+        self._t(self.ed1, "q9x#fig:wip", "Figure 4.9", "Work in progress",
+                "figure", s1, draft=True)
+        self._t(self.ed2, "t2k#fig:t2", "Figure 5.2", "T2 board", "figure", None)
+        self._t(self.ed1, "h7k", "Section 3.2", "Interrupts", "section", None,
+                code="h7k")
+
+    def _t(self, book, key, label, title, kind, section, draft=False, code=""):
+        self.pos += 1
+        return BookTarget.objects.create(
+            book=book, section=section, key=key, label=label, title=title,
+            kind=kind, url="/x/", position=self.pos, draft=draft, code=code)
+
+    def test_resolve_in_its_edition(self):
+        self.assertEqual(resolve("q9x#fig:bode", "ed1").label, "Figure 4.2")
+        self.assertEqual(resolve("q9x#fig:bode", "ed2").label, "Figure 5.1")
+
+    def test_resolve_no_edition_means_default(self):
+        self.assertEqual(resolve("q9x#fig:bode").book.edition_id, "ed1")
+
+    def test_resolve_falls_back_to_newest_released(self):
+        self.assertEqual(resolve("t2k#fig:t2", "ed1").book.edition_id, "ed2")
+        self.ed2.draft = True
+        self.ed2.save()
+        self.assertEqual(
+            resolve("q9x#fig:bode", "ed2").book.edition_id, "ed1")
+
+    def test_resolve_is_two_queries_at_most(self):
+        with self.assertNumQueries(2):
+            t = resolve("t2k#fig:t2", "ed1")
+            t.book, t.section
+        self.assertIsNone(resolve("nope", "ed1"))
+
+    def test_drafts_never_resolve(self):
+        self.assertIsNone(resolve("q9x#fig:wip", "ed1"))
+        for q in ("fig", "wip"):
+            self.assertNotIn("q9x#fig:wip", [t.key for t in search(q)])
+
+    def test_search_examples(self):
+        self.assertTrue(search("figu")[0].label.startswith("Figure"))
+        self.assertEqual(search("fig4.2")[0].label, "Figure 4.2")
+        first = search("4.2")[0]
+        self.assertIn(first.label, ("Figure 4.2", "Section 4.2"))
+        self.assertEqual(first.book.edition_id, "ed1")
+        self.assertIn("Figure 4.2", [t.label for t in search("bode")])
+        self.assertIn("Equation (4.3)", [t.label for t in search("eq4")])
+        res = search("sec")
+        self.assertTrue(res)
+        self.assertTrue(all(t.label.startswith("Section") for t in res))
+        self.assertEqual(search(""), [])
+        self.assertEqual(search("   "), [])
+        self.assertLessEqual(len(search("f", limit=8)), 8)
+
+    def test_search_default_edition_first(self):
+        eds = [t.book.edition_id for t in search("bode")]
+        self.assertEqual(eds, ["ed1", "ed2"])
+
+    def test_released_editions(self):
+        self.assertEqual(released_editions(), [self.ed1, self.ed2])
+        self.ed2.draft = True
+        self.ed2.save()
+        self.assertEqual(released_editions(), [self.ed1])
+
+    def test_edition_name(self):
+        self.assertEqual(edition_name(self.ed1), "myRIO")
+        self.assertEqual(edition_name(self.ed2), "T2")
+        self.ed1.edition_title = "Plain"
+        self.assertEqual(edition_name(self.ed1), "Plain")
+        self.ed1.edition_title = ""
+        self.assertEqual(edition_name(self.ed1), "ed1")
+
+    def test_targets_in(self):
+        # Draft rows are never offered, so the draft key is absent.
+        self.assertEqual(
+            sorted(targets_in(self.secs["ed1"])),
+            ["q9x", "q9x#eq:tf", "q9x#fig:bode"])
+
+    def test_key_for_url(self):
+        self.assertEqual(key_for_url("/ch4/freq/"), ("q9x", "ed1"))
+        self.assertEqual(key_for_url("/ch4/freq/", "ed=ed2", "fig:bode"),
+                         ("q9x#fig:bode", "ed2"))
+        self.assertEqual(key_for_url("/ch4/freq/", "", "nope"), ("q9x", "ed1"))
+        self.assertEqual(key_for_url("/h7k"), ("h7k", "ed1"))
+        self.assertIsNone(key_for_url("/ch4/freq/solutions/ex1/"))
+        self.assertIsNone(key_for_url("/nothing/here/"))
