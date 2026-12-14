@@ -1471,7 +1471,8 @@ def resolve_section_drafts(data):
                 sec["draft"] = ch_draft
 
 
-def number_artifact(data, references=None, edition_query=""):
+def number_artifact(data, references=None, edition_query="",
+                    section_targets=None):
     """Mutate `data` in place: set chapter['number'] / section['number'] and
     rewrite section['html'] with numbered headings/figures and resolved refs.
     `references` maps a bib key -> {"label","full"}; bibliography citations are
@@ -1479,7 +1480,14 @@ def number_artifact(data, references=None, edition_query=""):
 
     `edition_query` (e.g. "?ed=ed1") is appended to every in-site cross-ref URL
     so links inside a non-default edition stay on that edition; it is "" for the
-    default (and single-edition) artifact, which lives at the bare URLs."""
+    default (and single-edition) artifact, which lives at the bare URLs.
+
+    `section_targets`, when a dict, is filled with one entry per section:
+    (chapter slug, section slug) -> {key: entry} for every key that section
+    registered (new or replacing an earlier one), in registration order. The
+    map this function returns keeps only the LAST registration of a key, and
+    ids repeat across sections ("summary"), so a consumer that needs each
+    section's own targets has to capture them here."""
     references = references or {}
     # Before anything reads a section's draft flag: an older artifact carries
     # none, and every url below depends on the answer.
@@ -1543,8 +1551,11 @@ def number_artifact(data, references=None, edition_query=""):
             # `url`, and one post-pass cannot be forgotten by the next one
             # someone adds. Identity, not just membership — a later section may
             # reuse an id, replacing an entry under a key already present.
-            registered_before = ({k: id(v) for k, v in targets.items()}
-                                 if sec.get("draft") else None)
+            # Taken for EVERY section now: `section_targets` needs each one's
+            # own registrations, not just a draft section's. The snapshot holds
+            # the entries themselves (not id()s) so a replaced entry cannot be
+            # freed and its address reused by its replacement.
+            registered_before = dict(targets)
             if kind == "normal":
                 sec_m += 1
                 secnum = f"{cnum}.{sec_m}"
@@ -1903,10 +1914,13 @@ def number_artifact(data, references=None, edition_query=""):
 
             # Everything this draft section just registered keeps its label and
             # loses its link (see _target_url).
-            if registered_before is not None:
-                for k, v in targets.items():
-                    if registered_before.get(k) != id(v):
-                        v["draft"] = True
+            own = {k: v for k, v in targets.items()
+                   if registered_before.get(k) is not v}
+            if sec.get("draft"):
+                for v in own.values():
+                    v["draft"] = True
+            if section_targets is not None:
+                section_targets[(ch["slug"], sec["slug"])] = own
 
     # ---- pass 2: rewrite html (numbers in headings/figs, resolve hashrefs) ----
     for ch in data.get("chapters", []):

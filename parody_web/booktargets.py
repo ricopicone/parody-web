@@ -1,0 +1,172 @@
+"""The book's cross-reference targets, as flat rows.
+
+`numbering.number_artifact` already computes a label and a url for every
+figure, table, equation, section and so on; `import_artifact` used to throw the
+map away. This module turns what `number_artifact` captured per section
+(`section_targets`) into rows a host app can store and search: one row per
+target, keyed so a key is stable across editions and unique within one.
+
+Keys: a chapter is its hash; a section is `Section.key` (its hash, else
+"<chapter slug>/<section slug>"); anything inside a section is
+"<section key>#<anchor id>". Ids repeat across sections ("summary", heading
+auto-ids), which is why the section key is part of every inner key.
+
+Never collected: solution items (their pages are gated per reader) and items
+inside `.staff-only` blocks. Draft items are collected but flagged; whoever
+stores them decides what to do with the flag.
+"""
+import html as _html
+import re
+
+from .staffonly import strip_staff_only
+
+#: Rows whose key is longer than this are skipped; the host's column is bounded.
+MAX_KEY = 200
+#: A title is cut to this many characters, ellipsis included.
+TITLE_MAX = 80
+
+_ID_RE = re.compile(r'\bid="([^"]*)"')
+_TAG_RE = re.compile(r"<[^>]+>")
+_FIGNUM_RE = re.compile(r'<span class="fignum">.*?</span>\s*', re.S)
+_FIGCAP_RE = re.compile(r"<figcaption\b[^>]*>(.*?)</figcaption>", re.S)
+_CAPTION_RE = re.compile(r"<caption\b[^>]*>(.*?)</caption>", re.S)
+_DATA_CAPTION_RE = re.compile(r'\bdata-caption="([^"]*)"')
+_FIGURE_TAG_RE = re.compile(r"<(/?)figure\b[^>]*>")
+
+
+def _plain(text, cut=True):
+    """Tags stripped, entities unescaped, whitespace collapsed, and (by
+    default) cut to TITLE_MAX characters at a word boundary with an ellipsis."""
+    text = _html.unescape(_TAG_RE.sub("", text or ""))
+    text = " ".join(text.split())
+    if cut and len(text) >= TITLE_MAX:
+        head = text[:TITLE_MAX - 1]
+        text = (head.rsplit(" ", 1)[0] if " " in head else head) + "…"
+    return text
+
+
+def _open_tag(html, anchor_id):
+    """The opening tag carrying id="anchor_id": (name, tag text, end offset),
+    or None."""
+    for mo in re.finditer(r"<([a-zA-Z][\w-]*)\b[^>]*>", html or ""):
+        idm = _ID_RE.search(mo.group(0))
+        if idm and idm.group(1) == anchor_id:
+            return mo.group(1).lower(), mo.group(0), mo.end()
+    return None
+
+
+def _figure_body(html, start):
+    """The text from `start` to the </figure> that closes the figure opened
+    just before it. A subfigures block nests <figure> panels, so count."""
+    depth = 1
+    for mo in _FIGURE_TAG_RE.finditer(html, start):
+        depth += -1 if mo.group(1) else 1
+        if depth == 0:
+            return html[start:mo.start()]
+    return html[start:]
+
+
+def caption_for(html, anchor_id):
+    """The plain caption of the figure, table or listing with this id, without
+    its "Figure 4.2:" number prefix; "" when there is none (an equation, an
+    unknown id)."""
+    found = _open_tag(html, anchor_id)
+    if not found:
+        return ""
+    name, tag, end = found
+    dm = _DATA_CAPTION_RE.search(tag)
+    if dm:
+        return _plain(dm.group(1))
+    if name == "figure":
+        caps = _FIGCAP_RE.findall(_figure_body(html, end))
+        # An outer subfigures block captions the whole; its figcaption is last.
+        return _plain(_FIGNUM_RE.sub("", caps[-1])) if caps else ""
+    if name == "table":
+        close = html.find("</table>", end)
+        cm = _CAPTION_RE.search(html[end:close if close >= 0 else len(html)])
+        return _plain(_FIGNUM_RE.sub("", cm.group(1))) if cm else ""
+    return ""
+
+
+def staff_only_ids(html):
+    """The ids in `html` that vanish once `.staff-only` blocks are stripped."""
+    if not html:
+        return set()
+    return set(_ID_RE.findall(html)) - set(_ID_RE.findall(strip_staff_only(html)))
+
+
+def _guess_kind(anchor_id, label):
+    if anchor_id.startswith(("al:", "alg:")):
+        return "algorithm"
+    if anchor_id.startswith("lst:"):
+        return "listing"
+    if (label or "").startswith("Item "):
+        return "item"
+    return "other"
+
+
+def collect_targets(data, targets, section_targets):
+    """Rows for every collectable target, in book order.
+
+    `targets` is `number_artifact`'s return value and `section_targets` what it
+    filled in. Each row has: key, code, kind, label, title, url, chapter_slug,
+    section_slug, position, draft."""
+    rows = []
+    seen = set()
+
+    def add(**row):
+        if row["key"] in seen or len(row["key"]) > MAX_KEY:
+            return
+        seen.add(row["key"])
+        row["position"] = len(rows)
+        rows.append(row)
+
+    for ch in data.get("chapters", []):
+        chash = ch.get("hash")
+        entry = targets.get(chash) if chash else None
+        if entry and entry.get("url") is not None:
+            add(key=chash, code=chash, kind="chapter", label=entry["label"],
+                title=_plain(ch.get("title", "")), url=entry["url"],
+                chapter_slug=ch["slug"], section_slug="",
+                draft=bool(ch.get("draft")))
+        for sec in ch.get("sections", []):
+            skey = sec.get("hash") or f"{ch['slug']}/{sec['slug']}"
+            html = sec.get("html") or ""
+            hidden = staff_only_ids(html)
+            anchors = sec.get("anchors", [])
+            done = set()
+            for entry in section_targets.get((ch["slug"], sec["slug"]), {}).values():
+                # One entry is registered under its id and its hash.
+                if id(entry) in done:
+                    continue
+                done.add(id(entry))
+                url = entry.get("url")
+                if url is None or "/solutions/" in url:
+                    continue
+                draft = bool(entry.get("draft") or sec.get("draft"))
+                base, _, frag = url.partition("#")
+                if not frag:
+                    add(key=skey, code=sec.get("hash") or "", kind="section",
+                        label=entry["label"], title=_plain(sec.get("title", "")),
+                        url=url, chapter_slug=ch["slug"],
+                        section_slug=sec["slug"], draft=draft)
+                    continue
+                if frag in hidden:
+                    continue
+                anchor = next((a for a in anchors
+                               if a.get("id") == frag and not a.get("solution")),
+                              None)
+                if anchor:
+                    kind = anchor.get("type") or _guess_kind(frag, entry["label"])
+                    code = anchor.get("hash") or ""
+                    title = (_plain(anchor["title"]) if anchor.get("title")
+                             else caption_for(html, frag))
+                else:
+                    kind = _guess_kind(frag, entry["label"])
+                    code = ""
+                    title = caption_for(html, frag)
+                add(key=f"{skey}#{frag}", code=code, kind=kind,
+                    label=entry["label"], title=title, url=url,
+                    chapter_slug=ch["slug"], section_slug=sec["slug"],
+                    draft=draft)
+    return rows
