@@ -39,6 +39,64 @@ _DATA_CAPTION_RE = re.compile(r'\bdata-caption="([^"]*)"')
 _FIGURE_TAG_RE = re.compile(r"<(/?)figure\b[^>]*>")
 
 
+_RAW_ATTR_RE = re.compile(r"\{=(?:latex|html|tex)\}|\u2060")
+_MATRIX_RE = re.compile(r"\\begin\{[bp]?matrix\}(.*?)\\end\{[bp]?matrix\}", re.S)
+_OVERLINE_RE = re.compile(r"\\overline\{([^{}]*)\}")
+_CMD_ARG_RE = re.compile(r"\\[A-Za-z]+\{([^{}]*)\}")
+_CMD_RE = re.compile(r"\\([A-Za-z]+)")
+_ESCAPED_RE = re.compile(r"\\([%_&#])")
+_SPACING_RE = re.compile(r"\\(?:quad|qquad)(?![A-Za-z])|\\[,;:! ]")
+_SCRIPT_RE = re.compile(r"([\^_])(?:\{([^{}]*)\}|([0-9]))")
+_SYMBOLS = {
+    "times": "×", "cdot": "·", "circ": "∘", "pm": "±", "le": "≤", "leq": "≤",
+    "ge": "≥", "geq": "≥", "neq": "≠", "approx": "≈", "infty": "∞",
+    "to": "→", "rightarrow": "→", "leftarrow": "←", "ldots": "…", "dots": "…",
+}
+_SYMBOLS.update(zip(
+    "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi "
+    "pi rho sigma tau upsilon phi chi psi omega".split(),
+    "αβγδεζηθικλμνξπρστυφχψω"))
+_SYMBOLS.update(zip(
+    "Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega".split(),
+    "ΓΔΘΛΞΠΣΥΦΨΩ"))
+_SYMBOLS.update(varepsilon="ε", vartheta="ϑ", varphi="φ", varrho="ϱ",
+                varsigma="ς", varpi="ϖ")
+_SUPERSCRIPT = dict(zip("0123456789+-=()ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ"))
+_SUBSCRIPT = dict(zip("0123456789+-=()aehijklmnoprstuvx",
+                      "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ"))
+
+
+def _script(mo):
+    table = _SUPERSCRIPT if mo.group(1) == "^" else _SUBSCRIPT
+    arg = mo.group(2) if mo.group(2) is not None else mo.group(3)
+    if arg and all(c in table for c in arg):
+        return "".join(table[c] for c in arg)
+    return mo.group(0)
+
+
+def _matrix(mo):
+    rows = [r.split("&") for r in mo.group(1).split("\\\\") if r.strip()]
+    return "[" + "; ".join(" ".join(c.strip() for c in r) for r in rows) + "]"
+
+
+def _detex(text):
+    """TeX commands in a title turned into plain text: Greek letters and
+    symbols as Unicode, wrapper commands (\\text{..}) reduced to their
+    argument, simple scripts as Unicode super/subscripts."""
+    text = _RAW_ATTR_RE.sub("", text)
+    text = _MATRIX_RE.sub(_matrix, text)
+    text = _OVERLINE_RE.sub(lambda m: "".join(c + "\u0305" for c in m.group(1)), text)
+    text = text.replace("^\\circ", "°")
+    prev = None
+    while prev != text:  # nested wrappers
+        prev, text = text, _CMD_ARG_RE.sub(r"\1", text)
+    text = _SPACING_RE.sub(" ", text)
+    text = _ESCAPED_RE.sub(r"\1", text)
+    text = _CMD_RE.sub(lambda m: _SYMBOLS.get(m.group(1), m.group(1)), text)
+    text = _SCRIPT_RE.sub(_script, text)
+    return text.replace("{", "").replace("}", "")
+
+
 def _plain(text, cut=True):
     """Tags stripped, entities unescaped, whitespace collapsed, and (by
     default) cut to TITLE_MAX characters at a word boundary with an ellipsis."""
@@ -46,6 +104,7 @@ def _plain(text, cut=True):
     # Markdown code spans and TeX math delimiters read as noise in a label;
     # keep what they wrap.
     text = _MARKUP_RE.sub("", text)
+    text = _detex(text)
     text = " ".join(text.split())
     if cut and len(text) >= TITLE_MAX:
         head = text[:TITLE_MAX - 1]
