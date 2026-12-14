@@ -13,8 +13,10 @@ from django.db import transaction
 from django.utils.html import strip_tags
 
 from parody_web import answerkey, printing, twins
+from parody_web.booktargets import collect_targets, store_targets
 from parody_web.models import Book, Chapter, Section, TwinPdf
 from parody_web.numbering import number_artifact, resolve_section_drafts
+from parody_web.signals import book_imported
 from parody_web.staffonly import strip_staff_only
 
 
@@ -127,7 +129,12 @@ class Command(BaseCommand):
         # page's answers in front of a class.
         key = self._read_key(opts.get("key"), data)
 
-        number_artifact(data, references=references, edition_query=edition_query)
+        # Only this run captures targets: the instructor-key run below numbers
+        # a copy that is never stored.
+        section_targets = {}
+        targets = number_artifact(data, references=references,
+                                  edition_query=edition_query,
+                                  section_targets=section_targets)
         self.key_html = {}
         if key is not None:
             number_artifact(key, references=references,
@@ -141,7 +148,10 @@ class Command(BaseCommand):
         self.twins = self._read_twins(opts.get("twin") or [], data)
 
         with transaction.atomic():
-            self._import(slug, data)
+            book = self._import(slug, data)
+            store_targets(book, collect_targets(data, targets, section_targets))
+        # After the commit, so a receiver reads what was just stored.
+        book_imported.send(sender=Book, book=book)
 
     def _read_twins(self, paths, data):
         """The twin sidecars that describe a twin of THIS artifact's print PDF,
@@ -321,3 +331,4 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(
             f"imported '{book.title}' ({label}): {book.chapters.count()} chapters, "
             f"{n_sec} sections{keyed}"))
+        return book

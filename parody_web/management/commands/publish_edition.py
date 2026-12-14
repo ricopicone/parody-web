@@ -9,6 +9,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from parody_web.models import Book
+from parody_web.signals import book_imported
 
 
 class Command(BaseCommand):
@@ -37,6 +38,8 @@ class Command(BaseCommand):
         book = books[0]
         book.draft = self.draft_value
         book.save(update_fields=["draft"])
+        # A host that mirrors targets must hide or show them with the edition.
+        book_imported.send(sender=Book, book=book)
         state = "draft (owner-only)" if self.draft_value else "public"
         self.stdout.write(self.style.SUCCESS(
             f"edition {book.edition_id!r} of {book.slug!r} is now {state}"))

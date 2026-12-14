@@ -169,6 +169,36 @@ class Section(models.Model):
         return self.hash or f"{self.chapter.slug}/{self.slug}"
 
 
+class BookTarget(models.Model):
+    """One thing in a book a reader can point at: a figure, table, equation,
+    section, chapter and so on, as a flat searchable row.
+
+    Rebuilt whole on every import of the edition (see
+    `booktargets.store_targets`). `key` is stable across editions and unique
+    within one, so a host can write "key@edition" and find the row again.
+    Draft rows are stored, flagged; whoever looks targets up filters them.
+    """
+    book = models.ForeignKey(Book, related_name="targets", on_delete=models.CASCADE)
+    section = models.ForeignKey(Section, related_name="targets", null=True,
+                                on_delete=models.CASCADE)
+    key = models.CharField(max_length=200)
+    code = models.CharField(max_length=16, blank=True, db_index=True)
+    kind = models.CharField(max_length=24)
+    label = models.CharField(max_length=200)
+    title = models.CharField(max_length=200, blank=True)
+    url = models.CharField(max_length=500)
+    position = models.PositiveIntegerField()
+    draft = models.BooleanField(default=False)
+
+    class Meta:
+        unique_together = [("book", "key")]
+        ordering = ["book", "position"]
+        indexes = [models.Index(fields=["key"])]
+
+    def __str__(self):
+        return f"{self.book.slug} – {self.key}"
+
+
 class BookPrintVersion(models.Model):
     """A released book PDF, kept so an old annotated section stays producible.
 

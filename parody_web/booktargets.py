@@ -18,6 +18,7 @@ stores them decides what to do with the flag.
 import html as _html
 import re
 
+from .models import BookTarget, Section
 from .staffonly import strip_staff_only
 
 #: Rows whose key is longer than this are skipped; the host's column is bounded.
@@ -185,3 +186,20 @@ def collect_targets(data, targets, section_targets):
             for _, _, row in sorted(inner, key=lambda t: t[:2]):
                 add(**row)
     return rows
+
+
+def store_targets(book, rows):
+    """Replace `book`'s stored targets with `rows` (from `collect_targets`);
+    returns how many were stored. Each row is linked to its Section by
+    (chapter_slug, section_slug) within the book; a chapter row has none."""
+    sections = {(s.chapter.slug, s.slug): s for s in
+                Section.objects.filter(book=book).select_related("chapter")}
+    BookTarget.objects.filter(book=book).delete()
+    BookTarget.objects.bulk_create([
+        BookTarget(
+            book=book, key=r["key"], code=r["code"], kind=r["kind"],
+            label=r["label"][:200], title=r["title"][:200], url=r["url"][:500],
+            position=r["position"], draft=r["draft"],
+            section=sections.get((r["chapter_slug"], r["section_slug"])))
+        for r in rows])
+    return len(rows)

@@ -1,9 +1,16 @@
 """Per-section capture of cross-reference targets and the rows built from it."""
-from django.test import SimpleTestCase
+import json
+import tempfile
+from pathlib import Path
+
+from django.core.management import call_command
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from parody_web.booktargets import (
     caption_for, collect_targets, staff_only_ids)
+from parody_web.models import Book, BookTarget, Section
 from parody_web.numbering import number_artifact
+from parody_web.signals import book_imported
 
 
 def _artifact():
@@ -184,3 +191,75 @@ class CaptionTests(SimpleTestCase):
     def test_staff_only_ids(self):
         html = ('<p id="a">x</p><div class="staff-only"><p id="b">y</p></div>')
         self.assertEqual(staff_only_ids(html), {"b"})
+
+
+def _import(art):
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d, "a.json")
+        p.write_text(json.dumps(art))
+        call_command("import_artifact", str(p), "--slug", "b")
+
+
+class _Receiver:
+    def __init__(self, on_call=None):
+        self.books, self.on_call = [], on_call
+
+    def __call__(self, sender, book, **kw):
+        self.books.append(book)
+        if self.on_call:
+            self.on_call(book)
+
+
+@override_settings(BOOK_SLUG="b")
+class StoreTargetsTests(TestCase):
+    def _connect(self, on_call=None):
+        rec = _Receiver(on_call)
+        book_imported.connect(rec)
+        self.addCleanup(book_imported.disconnect, rec)
+        return rec
+
+    def test_import_stores_targets(self):
+        _import(_artifact())
+        book = Book.objects.get(slug="b")
+        _, _, _, rows = _run()
+        stored = BookTarget.objects.filter(book=book)
+        self.assertEqual(
+            [t.key for t in stored.order_by("position")],
+            [r["key"] for r in rows])
+        fig = stored.get(key="q9x#fig:bode")
+        self.assertEqual(fig.section, Section.objects.get(book=book, slug="s1"))
+        self.assertEqual(fig.title, "Bode plot of the plant")
+        self.assertTrue(stored.get(key="d3f#fig:wip").draft)
+
+    def test_reimport_replaces_targets(self):
+        _import(_artifact())
+        art = _artifact()
+        art["chapters"][0]["sections"][0]["html"] = art["chapters"][0][
+            "sections"][0]["html"].replace("Bode plot of the plant", "Nyquist")
+        _import(art)
+        rows = BookTarget.objects.filter(key="q9x#fig:bode")
+        self.assertEqual(rows.count(), 1)
+        self.assertEqual(rows[0].title, "Nyquist")
+
+    def test_import_sends_book_imported_once_per_edition(self):
+        rec = self._connect()
+        _import(_artifact())
+        self.assertEqual(rec.books, [Book.objects.get(slug="b")])
+
+    def test_signal_fires_after_commit(self):
+        seen = []
+        self._connect(lambda book: seen.append(
+            BookTarget.objects.filter(book=book).exists()))
+        _import(_artifact())
+        self.assertEqual(seen, [True])
+
+    def test_publish_and_unpublish_send_book_imported(self):
+        art = _artifact()
+        art["edition"] = {"id": "ed1"}
+        _import(art)
+        rec = self._connect()
+        call_command("unpublish_edition", "ed1", "--slug", "b")
+        call_command("publish_edition", "ed1", "--slug", "b")
+        book = Book.objects.get(slug="b")
+        self.assertEqual(rec.books, [book, book])
+        self.assertEqual([b.draft for b in rec.books], [True, False])
