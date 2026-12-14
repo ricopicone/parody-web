@@ -39,7 +39,10 @@ _DATA_CAPTION_RE = re.compile(r'\bdata-caption="([^"]*)"')
 _FIGURE_TAG_RE = re.compile(r"<(/?)figure\b[^>]*>")
 
 
-_RAW_ATTR_RE = re.compile(r"\{=(?:latex|html|tex)\}|\u2060")
+# Spans whose content is TeX: raw-LaTeX code spans, $$..$$, $..$, \(..\), \[..\].
+_TEX_SPAN_RE = re.compile(
+    r"`([^`]*)`\{=latex\}|\$\$(.+?)\$\$|\$([^$]+)\$|\\\((.+?)\\\)|\\\[(.+?)\\\]",
+    re.S)
 _MATRIX_RE = re.compile(r"\\begin\{[bp]?matrix\}(.*?)\\end\{[bp]?matrix\}", re.S)
 _OVERLINE_RE = re.compile(r"\\overline\{([^{}]*)\}")
 _CMD_ARG_RE = re.compile(r"\\[A-Za-z]+\{([^{}]*)\}")
@@ -83,10 +86,9 @@ def _detex(text):
     """TeX commands in a title turned into plain text: Greek letters and
     symbols as Unicode, wrapper commands (\\text{..}) reduced to their
     argument, simple scripts as Unicode super/subscripts."""
-    text = _RAW_ATTR_RE.sub("", text)
     text = _MATRIX_RE.sub(_matrix, text)
     text = _OVERLINE_RE.sub(lambda m: "".join(c + "\u0305" for c in m.group(1)), text)
-    text = text.replace("^\\circ", "°")
+    text = re.sub(r"\^(?:\{\\circ\}|\\circ(?![A-Za-z]))", "°", text)
     prev = None
     while prev != text:  # nested wrappers
         prev, text = text, _CMD_ARG_RE.sub(r"\1", text)
@@ -101,10 +103,14 @@ def _plain(text, cut=True):
     """Tags stripped, entities unescaped, whitespace collapsed, and (by
     default) cut to TITLE_MAX characters at a word boundary with an ellipsis."""
     text = _html.unescape(_TAG_RE.sub("", text or ""))
-    # Markdown code spans and TeX math delimiters read as noise in a label;
-    # keep what they wrap.
+    text = text.replace("\u2060", "")
+    # TeX is cleaned only inside math and raw-LaTeX spans; code and prose
+    # keep their text as typed.
+    text = _TEX_SPAN_RE.sub(
+        lambda m: _detex(next(g for g in m.groups() if g is not None)), text)
+    # Remaining Markdown backticks and math delimiters read as noise in a
+    # label; keep what they wrap.
     text = _MARKUP_RE.sub("", text)
-    text = _detex(text)
     text = " ".join(text.split())
     if cut and len(text) >= TITLE_MAX:
         head = text[:TITLE_MAX - 1]

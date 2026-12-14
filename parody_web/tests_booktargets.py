@@ -208,27 +208,42 @@ class CaptionTests(SimpleTestCase):
     def test_titles_lose_tex_commands(self):
         from parody_web.booktargets import _plain
         cases = {
-            r"SPI and \text{I}^2\text{C} lines": "SPI and I²C lines",
-            "The pole ratio \\lambda_2/\\lambda_1 for the overdamped damping ratio \\zeta\u2060.":
+            r"SPI and $\text{I}^2\text{C}$ lines": "SPI and I²C lines",
+            "The pole ratio \\(\\lambda_2/\\lambda_1\\) for the overdamped damping ratio \\(\\zeta\\)\u2060.":
                 "The pole ratio λ₂/λ₁ for the overdamped damping ratio ζ.",
-            "load angular velocity \\Omega_J\u2060.": "load angular velocity Ω_J.",
-            r"Power Transistor Amplifiers \NoCaseChange{Without}{=latex} Feedback":
+            "load angular velocity \\(\\Omega_J\\)\u2060.": "load angular velocity Ω_J.",
+            r"Power Transistor Amplifiers `\NoCaseChange{Without}`{=latex} Feedback":
                 "Power Transistor Amplifiers Without Feedback",
-            r"(a) S = \begin{bmatrix}1 & 0\\0 & 1 \end{bmatrix}": "(a) S = [1 0; 0 1]",
-            r"State transition table. \times: irrelevant input, \circ: no change in output.":
+            r"(a) $S = \begin{bmatrix}1 & 0\\0 & 1 \end{bmatrix}$": "(a) S = [1 0; 0 1]",
+            r"State transition table. \(\times\): irrelevant input, \(\circ\): no change in output.":
                 "State transition table. ×: irrelevant input, ∘: no change in output.",
-            r"pulse modulation via \mathit{run} DIO output": "pulse modulation via run DIO output",
-            "conversion of x=V_\\text{IN}/V_\\text{ref} = 0.7\u2060.": "conversion of x=V_IN/V_ref = 0.7.",
-            r"The \overline{s}-plane root locus": "The s\u0305-plane root locus",
-            "reference function \\Theta_R(t)\u2060.": "reference function Θ_R(t).",
-            r"duty cycle \delta": "duty cycle δ",
-            r"a phase of 90^\circ": "a phase of 90°",
+            r"pulse modulation via $\mathit{run}$ DIO output": "pulse modulation via run DIO output",
+            "conversion of \\(x=V_\\text{IN}/V_\\text{ref} = 0.7\\)\u2060.": "conversion of x=V_IN/V_ref = 0.7.",
+            r"The $\overline{s}$-plane root locus": "The s\u0305-plane root locus",
+            "reference function \\(\\Theta_R(t)\\)\u2060.": "reference function Θ_R(t).",
+            r"duty cycle $\delta$": "duty cycle δ",
+            r"a phase of $90^\circ$": "a phase of 90°",
+            r"a phase of $90^{\circ}$": "a phase of 90°",
+            r"Display $$x_{1}$$ here": "Display x₁ here",
         }
         for raw, want in cases.items():
             got = _plain(raw)
             self.assertEqual(got, want)
             self.assertNotIn("\\", got)
             self.assertNotIn("{", got)
+
+    def test_tex_cleanup_leaves_code_and_prose_alone(self):
+        from parody_web.booktargets import _plain
+        cases = {
+            r"Escape sequences like `\n`": r"Escape sequences like \n",
+            "Use `TIM_2` and `x_1`": "Use TIM_2 and x_1",
+            "The `struct {…}` syntax": "The struct {…} syntax",
+            r"Paths like C:\Users": r"Paths like C:\Users",
+            "Writing the `printf_lcd` display function":
+                "Writing the printf_lcd display function",
+        }
+        for raw, want in cases.items():
+            self.assertEqual(_plain(raw), want)
 
 
 def _import(art):
