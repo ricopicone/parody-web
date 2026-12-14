@@ -106,7 +106,9 @@ def _guess_kind(anchor_id, label):
 
 
 def collect_targets(data, targets, section_targets):
-    """Rows for every collectable target, in book order.
+    """Rows for every collectable target, in book order: a chapter, then each of
+    its sections (the section row first, then its inner targets by where their
+    id appears in the section html; ids not in the html go last).
 
     `targets` is `number_artifact`'s return value and `section_targets` what it
     filled in. Each row has: key, code, kind, label, title, url, chapter_slug,
@@ -135,6 +137,8 @@ def collect_targets(data, targets, section_targets):
             hidden = staff_only_ids(html)
             anchors = sec.get("anchors", [])
             done = set()
+            section_row = None
+            inner = []   # (html offset, registration index, row)
             for entry in section_targets.get((ch["slug"], sec["slug"]), {}).values():
                 # One entry is registered under its id and its hash.
                 if id(entry) in done:
@@ -146,7 +150,8 @@ def collect_targets(data, targets, section_targets):
                 draft = bool(entry.get("draft") or sec.get("draft"))
                 base, _, frag = url.partition("#")
                 if not frag:
-                    add(key=skey, code=sec.get("hash") or "", kind="section",
+                    section_row = dict(
+                        key=skey, code=sec.get("hash") or "", kind="section",
                         label=entry["label"], title=_plain(sec.get("title", "")),
                         url=url, chapter_slug=ch["slug"],
                         section_slug=sec["slug"], draft=draft)
@@ -165,8 +170,18 @@ def collect_targets(data, targets, section_targets):
                     kind = _guess_kind(frag, entry["label"])
                     code = ""
                     title = caption_for(html, frag)
-                add(key=f"{skey}#{frag}", code=code, kind=kind,
-                    label=entry["label"], title=title, url=url,
-                    chapter_slug=ch["slug"], section_slug=sec["slug"],
-                    draft=draft)
+                offset = html.find(f'id="{frag}"')
+                inner.append((offset if offset >= 0 else len(html) + 1,
+                              len(inner),
+                              dict(key=f"{skey}#{frag}", code=code, kind=kind,
+                                   label=entry["label"], title=title, url=url,
+                                   chapter_slug=ch["slug"],
+                                   section_slug=sec["slug"], draft=draft)))
+            # Registration order is not document order (headings, floats and
+            # equations register in separate passes; a replaced key keeps its
+            # old dict slot), so order the inner rows by the page itself.
+            if section_row:
+                add(**section_row)
+            for _, _, row in sorted(inner, key=lambda t: t[:2]):
+                add(**row)
     return rows

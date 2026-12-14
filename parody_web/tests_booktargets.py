@@ -76,13 +76,12 @@ class CollectTests(SimpleTestCase):
         self.by_key = {r["key"]: r for r in self.rows}
 
     def test_collect_keys(self):
-        # Order within a section is registration order, which a replaced key
-        # (r2d#summary) does not follow; the order across sections is tested
-        # in test_positions_follow_book_order.
+        keys = [r["key"] for r in self.rows if r["section_slug"] != "s3"]
         self.assertEqual(
-            sorted(r["key"] for r in self.rows if r["section_slug"] != "s3"),
-            sorted(["c1h", "q9x", "q9x#fig:bode", "q9x#eq:tf", "q9x#summary",
-                    "r2d", "r2d#summary"]))
+            keys, ["c1h", "q9x", "q9x#fig:bode", "q9x#eq:tf", "q9x#summary",
+                   "r2d", "r2d#summary"])
+        pos = [r["position"] for r in self.rows]
+        self.assertEqual(pos, sorted(set(pos)))
 
     def test_row_shape(self):
         keys = {"key", "code", "kind", "label", "title", "url",
@@ -104,10 +103,18 @@ class CollectTests(SimpleTestCase):
         self.assertEqual((ch["kind"], ch["title"]), ("chapter", "Signals"))
 
     def test_no_solutions_or_staff_only(self):
-        for r in self.rows:
+        # Each exclusion is proven: the entry reached section_targets, and
+        # collect_targets dropped it.
+        s1 = self.st[("c1", "s1")]
+        self.assertIn("fig:secret", s1)
+        self.assertIn("fig:insol", s1)
+        self.assertIn("/solutions/", s1["fig:insol"]["url"])
+        rows = collect_targets(self.data, self.targets, self.st)
+        for r in rows:
             self.assertNotIn("/solutions/", r["url"])
-            self.assertFalse(r["key"].endswith("#fig:secret"))
-            self.assertFalse(r["key"].endswith("#fig:insol"))
+        keys = {r["key"] for r in rows}
+        self.assertNotIn("q9x#fig:secret", keys)
+        self.assertNotIn("q9x#fig:insol", keys)
 
     def test_draft_rows_are_marked(self):
         d = [r for r in self.rows if r["section_slug"] == "s3"]
