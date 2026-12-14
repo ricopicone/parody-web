@@ -28,8 +28,10 @@ MAX_KEY = 200
 #: A title is cut to this many characters, ellipsis included.
 TITLE_MAX = 80
 
-_ID_RE = re.compile(r'\bid="([^"]*)"')
+# Not `data-id="..."`: a hyphen is a non-word character, so `\b` would match.
+_ID_RE = re.compile(r'(?<![\w-])id="([^"]*)"')
 _TAG_RE = re.compile(r"<[^>]+>")
+_MARKUP_RE = re.compile(r"`|\$|\\[()\[\]]")
 _FIGNUM_RE = re.compile(r'<span class="fignum">.*?</span>\s*', re.S)
 _FIGCAP_RE = re.compile(r"<figcaption\b[^>]*>(.*?)</figcaption>", re.S)
 _CAPTION_RE = re.compile(r"<caption\b[^>]*>(.*?)</caption>", re.S)
@@ -41,6 +43,9 @@ def _plain(text, cut=True):
     """Tags stripped, entities unescaped, whitespace collapsed, and (by
     default) cut to TITLE_MAX characters at a word boundary with an ellipsis."""
     text = _html.unescape(_TAG_RE.sub("", text or ""))
+    # Markdown code spans and TeX math delimiters read as noise in a label;
+    # keep what they wrap.
+    text = _MARKUP_RE.sub("", text)
     text = " ".join(text.split())
     if cut and len(text) >= TITLE_MAX:
         head = text[:TITLE_MAX - 1]
@@ -214,6 +219,22 @@ _NUMBER_RE = re.compile(r"\d[\d.]*[a-z]?")
 _WORD_RE = re.compile(r"[^\W\d_]+")
 
 
+#: The Book columns a lookup needs. A Book row carries about 127 KB of JSON
+#: (metadata, videos, apocrypha, parts, errata); loading it once per matching
+#: target made a picker search take most of a second.
+BOOK_FIELDS = ("slug", "edition_id", "edition_title", "edition_default",
+               "edition_order", "draft", "title")
+_TARGET_FIELDS = ("book", "section", "key", "code", "kind", "label", "title",
+                  "url", "position", "draft")
+
+
+def _target_qs():
+    """BookTargets with their Book joined, both loaded lean. No Section join:
+    nothing reads `target.section`, and a Section row carries the page html."""
+    return BookTarget.objects.select_related("book").only(
+        *_TARGET_FIELDS, *(f"book__{f}" for f in BOOK_FIELDS))
+
+
 def _slug(book_slug):
     from . import books
     return book_slug or books.resolve_slug(None)
@@ -221,7 +242,8 @@ def _slug(book_slug):
 
 def released_editions(book_slug=None):
     """The book's released (non-draft) editions, in `edition_order`."""
-    return list(Book.objects.filter(slug=_slug(book_slug), draft=False)
+    return list(Book.objects.only(*BOOK_FIELDS)
+                .filter(slug=_slug(book_slug), draft=False)
                 .order_by("edition_order"))
 
 
@@ -237,10 +259,10 @@ def edition_name(book):
 
 def resolve(key, edition=None, book_slug=None):
     """The BookTarget for `key` in `edition` (default edition when None), with
-    `book` and `section` loaded. When that edition is unreleased or lacks the
+    `book` loaded (only the columns `BOOK_FIELDS` names). When that edition is unreleased or lacks the
     key, the newest released edition that has it. Drafts never resolve."""
     slug = _slug(book_slug)
-    base = (BookTarget.objects.select_related("book", "section")
+    base = (_target_qs()
             .filter(key=key, draft=False, book__slug=slug, book__draft=False))
     if edition is None:
         hit = base.filter(book__edition_default=True).first()
@@ -264,7 +286,7 @@ def search(query, limit=8, book_slug=None):
     num = next((t.rstrip(".") for t in tokens if t[0].isdigit()), "")
     if not word and not num:
         return []
-    qs = (BookTarget.objects.select_related("book", "section")
+    qs = (_target_qs()
           .filter(draft=False, book__slug=_slug(book_slug), book__draft=False))
     if word:
         qs = qs.filter(Q(label__icontains=word) | Q(title__icontains=word))
@@ -309,7 +331,7 @@ def key_for_url(path, query="", fragment="", book_slug=None):
     segs = [s for s in (path or "").split("/") if s]
     if len(segs) == 1:
         code = segs[0].lower()
-        hit = (BookTarget.objects.select_related("book")
+        hit = (_target_qs()
                .filter(code__iexact=code, draft=False, book__slug=slug,
                        book__draft=False)
                .order_by("-book__edition_order").first())
@@ -317,14 +339,15 @@ def key_for_url(path, query="", fragment="", book_slug=None):
     if len(segs) != 2:
         return None
     ed = (parse_qs(query or "").get("ed") or [""])[0]
-    editions = Book.objects.filter(slug=slug, draft=False)
+    editions = Book.objects.only(*BOOK_FIELDS).filter(slug=slug, draft=False)
     book = (editions.filter(edition_id=ed).first() if ed
             else editions.filter(edition_default=True).first())
     if not book:
         return None
     sec = (Section.objects.filter(book=book, chapter__slug=segs[0],
                                   slug=segs[1], draft=False)
-           .select_related("chapter").first())
+           .select_related("chapter")
+           .only("book", "slug", "hash", "chapter__slug").first())
     if not sec:
         return None
     if fragment:

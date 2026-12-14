@@ -193,6 +193,18 @@ class CaptionTests(SimpleTestCase):
         html = ('<p id="a">x</p><div class="staff-only"><p id="b">y</p></div>')
         self.assertEqual(staff_only_ids(html), {"b"})
 
+    def test_data_id_is_not_an_id(self):
+        html = ('<p data-id="b">x</p><div class="staff-only"><p id="b">y</p>'
+                '</div>')
+        self.assertEqual(staff_only_ids(html), {"b"})
+
+    def test_titles_lose_backticks_and_math_delimiters(self):
+        from parody_web.booktargets import _plain
+        self.assertEqual(_plain(r"Modulo of dividends \(0\)-\(9\)"),
+                         "Modulo of dividends 0-9")
+        self.assertEqual(_plain("`hello-world`"), "hello-world")
+        self.assertEqual(_plain(r"Gain $K_p$ and \[x\]"), "Gain K_p and x")
+
 
 def _import(art):
     with tempfile.TemporaryDirectory() as d:
@@ -328,11 +340,36 @@ class LookupTests(TestCase):
         self.assertEqual(
             resolve("q9x#fig:bode", "ed2").book.edition_id, "ed1")
 
-    def test_resolve_is_two_queries_at_most(self):
-        with self.assertNumQueries(2):
+    def test_resolve_is_few_queries(self):
+        with self.assertNumQueries(1):
+            t = resolve("q9x#fig:bode", "ed1")
+            t.book.edition_id, edition_name(t.book)
+        with self.assertNumQueries(2):   # the fallback to a newer edition
             t = resolve("t2k#fig:t2", "ed1")
-            t.book, t.section
-        self.assertIsNone(resolve("nope", "ed1"))
+            t.book.edition_id, edition_name(t.book)
+        with self.assertNumQueries(2):
+            self.assertIsNone(resolve("nope", "ed1"))
+
+    def test_lookups_do_not_load_the_heavy_book_fields(self):
+        heavy = {"book_metadata", "videos", "apocrypha", "parts", "errata"}
+        for t in (resolve("q9x#fig:bode", "ed1"), *search("fig")):
+            self.assertTrue(heavy <= t.book.get_deferred_fields(), t)
+        for b in released_editions():
+            self.assertTrue(heavy <= b.get_deferred_fields())
+            self.assertTrue(b.edition_id)
+            self.assertTrue(b.edition_title)
+
+    def test_search_is_one_query_however_many_rows(self):
+        with self.assertNumQueries(1):
+            found = search("fig")
+            self.assertGreater(len(found), 1)
+            for t in found:
+                t.book.edition_id, t.book.edition_title, edition_name(t.book)
+
+    def test_key_for_url_is_lean(self):
+        with self.assertNumQueries(3):
+            self.assertEqual(key_for_url("/ch4/freq/", "", "fig:bode"),
+                             ("q9x#fig:bode", "ed1"))
 
     def test_drafts_never_resolve(self):
         self.assertIsNone(resolve("q9x#fig:wip", "ed1"))
