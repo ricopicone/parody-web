@@ -265,6 +265,19 @@ class StoreTargetsTests(TestCase):
         self.assertEqual(rec.books, [book, book])
         self.assertEqual([b.draft for b in rec.books], [True, False])
 
+    def test_reimport_with_item_now_draft_unresolves(self):
+        art = _artifact()
+        art["edition"] = {"id": "ed1"}
+        _import(art)
+        key = "q9x#fig:bode"
+        self.assertIsNotNone(resolve(key, "ed1", book_slug="b"))
+        art = _artifact()
+        art["edition"] = {"id": "ed1"}
+        art["chapters"][0]["sections"][0]["draft"] = True
+        _import(art)
+        self.assertIsNone(resolve(key, "ed1", book_slug="b"))
+        self.assertNotIn(key, [t.key for t in search("bode", book_slug="b")])
+
 
 @override_settings(BOOK_SLUG="rtc")
 class LookupTests(TestCase):
