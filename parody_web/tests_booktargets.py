@@ -245,6 +245,27 @@ class CaptionTests(SimpleTestCase):
         for raw, want in cases.items():
             self.assertEqual(_plain(raw), want)
 
+    def test_more_tex_forms_in_math(self):
+        from parody_web.booktargets import _plain
+        self.assertEqual(_plain(r"$\frac{a}{b}$"), "a/b")
+        self.assertEqual(_plain(r"$\frac{a+b}{c}$"), "(a+b)/c")
+        self.assertEqual(_plain(r"$\sqrt{x}$"), "\u221ax")
+        self.assertEqual(_plain(r"$\sqrt{a+b}$"), "\u221a(a+b)")
+        self.assertEqual(_plain(r"$\left(x\right)$"), "(x)")
+        self.assertEqual(_plain(r"$\left.x\right|$"), "x|")
+        self.assertEqual(_plain(r"$a\!b$"), "ab")
+        self.assertEqual(_plain(r"$a \\ b$"), "a; b")
+        self.assertEqual(_plain(r"$\{a, b\}$"), "{a, b}")
+        self.assertEqual(_plain(r"$\overline{\omega_{n}}$"), "\u03c9\u0305\u2099\u0305")
+
+    def test_escaped_dollar_is_not_math(self):
+        from parody_web.booktargets import _plain
+        self.assertEqual(_plain(r"Pay \$5 for TIM_2 and $6"), "Pay $5 for TIM_2 and $6")
+
+    def test_cut_keeps_combining_marks_with_their_letter(self):
+        from parody_web.booktargets import _plain
+        self.assertEqual(_plain("$" + r"\overline{s}" * 50 + "$"), "s\u0305" * 39 + "\u2026")
+
 
 def _import(art):
     with tempfile.TemporaryDirectory() as d:

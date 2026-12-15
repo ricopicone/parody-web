@@ -17,6 +17,7 @@ stores them decides what to do with the flag.
 """
 import html as _html
 import re
+import unicodedata
 
 from django.db.models import Q
 
@@ -31,7 +32,7 @@ TITLE_MAX = 80
 # Not `data-id="..."`: a hyphen is a non-word character, so `\b` would match.
 _ID_RE = re.compile(r'(?<![\w-])id="([^"]*)"')
 _TAG_RE = re.compile(r"<[^>]+>")
-_MARKUP_RE = re.compile(r"`|\$|\\[()\[\]]")
+_MARKUP_RE = re.compile(r"`|\\[()\[\]]")
 _FIGNUM_RE = re.compile(r'<span class="fignum">.*?</span>\s*', re.S)
 _FIGCAP_RE = re.compile(r"<figcaption\b[^>]*>(.*?)</figcaption>", re.S)
 _CAPTION_RE = re.compile(r"<caption\b[^>]*>(.*?)</caption>", re.S)
@@ -41,14 +42,19 @@ _FIGURE_TAG_RE = re.compile(r"<(/?)figure\b[^>]*>")
 
 # Spans whose content is TeX: raw-LaTeX code spans, $$..$$, $..$, \(..\), \[..\].
 _TEX_SPAN_RE = re.compile(
-    r"`([^`]*)`\{=latex\}|\$\$(.+?)\$\$|\$([^$]+)\$|\\\((.+?)\\\)|\\\[(.+?)\\\]",
+    r"`([^`]*)`\{=latex\}|(?<!\\)\$\$(.+?)(?<!\\)\$\$|(?<!\\)\$((?:\\.|[^$\\])+)\$"
+    r"|\\\((.+?)\\\)|\\\[(.+?)\\\]",
     re.S)
 _MATRIX_RE = re.compile(r"\\begin\{[bp]?matrix\}(.*?)\\end\{[bp]?matrix\}", re.S)
-_OVERLINE_RE = re.compile(r"\\overline\{([^{}]*)\}")
+_STRUCT_RE = re.compile(r"\\(frac|sqrt|overline)(?![A-Za-z])")
+_LEFT_RIGHT_RE = re.compile(r"\\(?:left|right)\s*(\\[{}]|[()\[\]|.])")
+_BARE_BREAK_RE = re.compile(r"\s*\\\\\s*")
+_SKIP_RE = re.compile(r"\\!")
+_OPEN_BRACE, _CLOSE_BRACE = "\x01", "\x02"
 _CMD_ARG_RE = re.compile(r"\\[A-Za-z]+\{([^{}]*)\}")
 _CMD_RE = re.compile(r"\\([A-Za-z]+)")
 _ESCAPED_RE = re.compile(r"\\([%_&#])")
-_SPACING_RE = re.compile(r"\\(?:quad|qquad)(?![A-Za-z])|\\[,;:! ]")
+_SPACING_RE = re.compile(r"\\(?:quad|qquad)(?![A-Za-z])|\\[,;: ]")
 _SCRIPT_RE = re.compile(r"([\^_])(?:\{([^{}]*)\}|([0-9]))")
 _SYMBOLS = {
     "times": "×", "cdot": "·", "circ": "∘", "pm": "±", "le": "≤", "leq": "≤",
@@ -82,16 +88,68 @@ def _matrix(mo):
     return "[" + "; ".join(" ".join(c.strip() for c in r) for r in rows) + "]"
 
 
-def _detex(text):
-    """TeX commands in a title turned into plain text: Greek letters and
-    symbols as Unicode, wrapper commands (\\text{..}) reduced to their
-    argument, simple scripts as Unicode super/subscripts."""
+def _brace_arg(text, i):
+    """The argument starting at or after `i`: (contents, index after it), a
+    balanced {..} group or else one character; None when there is none."""
+    while i < len(text) and text[i] == " ":
+        i += 1
+    if i >= len(text):
+        return None
+    if text[i] != "{":
+        return text[i], i + 1
+    depth = 0
+    for j in range(i, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[j], 0)
+        if depth == 0:
+            return text[i + 1:j], j + 1
+    return None
+
+
+def _grouped(s):
+    """`s`, in parentheses when it is more than one term."""
+    return f"({s})" if re.search(r"[ +\-\u2212\u00b7\u00d7]", s) else s
+
+
+def _structure(text):
+    """\\frac, \\sqrt and \\overline, whose arguments are balanced groups."""
+    out, pos = [], 0
+    while True:
+        mo = _STRUCT_RE.search(text, pos)
+        if not mo:
+            return "".join(out) + text[pos:]
+        name = mo.group(1)
+        args, i = [], mo.end()
+        for _ in range(2 if name == "frac" else 1):
+            got = _brace_arg(text, i)
+            if got is None:
+                break
+            args.append(_inner(got[0]))
+            i = got[1]
+        if len(args) != (2 if name == "frac" else 1):
+            out.append(text[pos:mo.end()])
+            pos = mo.end()
+            continue
+        if name == "frac":
+            rep = f"{_grouped(args[0])}/{_grouped(args[1])}"
+        elif name == "sqrt":
+            rep = "\u221a" + _grouped(args[0])
+        else:
+            rep = "".join(c + "\u0305" for c in args[0])
+        out.append(text[pos:mo.start()] + rep)
+        pos = i
+
+
+def _inner(text):
     text = _MATRIX_RE.sub(_matrix, text)
-    text = _OVERLINE_RE.sub(lambda m: "".join(c + "\u0305" for c in m.group(1)), text)
-    text = re.sub(r"\^(?:\{\\circ\}|\\circ(?![A-Za-z]))", "°", text)
+    text = _structure(text)
+    text = re.sub(r"\^(?:\{\\circ\}|\\circ(?![A-Za-z]))", "\u00b0", text)
     prev = None
     while prev != text:  # nested wrappers
         prev, text = text, _CMD_ARG_RE.sub(r"\1", text)
+    text = _LEFT_RIGHT_RE.sub(
+        lambda m: "" if m.group(1) == "." else m.group(1).lstrip("\\"), text)
+    text = _BARE_BREAK_RE.sub("; ", text).strip()
+    text = _SKIP_RE.sub("", text)
     text = _SPACING_RE.sub(" ", text)
     text = _ESCAPED_RE.sub(r"\1", text)
     text = _CMD_RE.sub(lambda m: _SYMBOLS.get(m.group(1), m.group(1)), text)
@@ -99,21 +157,35 @@ def _detex(text):
     return text.replace("{", "").replace("}", "")
 
 
+def _detex(text):
+    """TeX commands in a title turned into plain text: Greek letters and
+    symbols as Unicode, wrapper commands (\\text{..}) reduced to their
+    argument, \\frac, \\sqrt and \\overline spelled out, simple scripts as
+    Unicode super/subscripts."""
+    text = text.replace("\\{", _OPEN_BRACE).replace("\\}", _CLOSE_BRACE)
+    text = _inner(text)
+    return text.replace(_OPEN_BRACE, "{").replace(_CLOSE_BRACE, "}")
+
+
 def _plain(text, cut=True):
     """Tags stripped, entities unescaped, whitespace collapsed, and (by
     default) cut to TITLE_MAX characters at a word boundary with an ellipsis."""
     text = _html.unescape(_TAG_RE.sub("", text or ""))
-    text = text.replace("\u2060", "")
+    text = text.replace("\u2060", "").replace("\\$", "\x03")
     # TeX is cleaned only inside math and raw-LaTeX spans; code and prose
     # keep their text as typed.
     text = _TEX_SPAN_RE.sub(
         lambda m: _detex(next(g for g in m.groups() if g is not None)), text)
     # Remaining Markdown backticks and math delimiters read as noise in a
     # label; keep what they wrap.
-    text = _MARKUP_RE.sub("", text)
+    text = _MARKUP_RE.sub("", text).replace("\x03", "$")
     text = " ".join(text.split())
     if cut and len(text) >= TITLE_MAX:
-        head = text[:TITLE_MAX - 1]
+        end = TITLE_MAX - 1
+        # A cut must not leave a letter without the marks that followed it.
+        while end > 0 and unicodedata.combining(text[end]):
+            end -= 1
+        head = text[:end]
         text = (head.rsplit(" ", 1)[0] if " " in head else head) + "…"
     return text
 
