@@ -41,8 +41,13 @@ _FIGURE_TAG_RE = re.compile(r"<(/?)figure\b[^>]*>")
 
 
 # Spans whose content is TeX: raw-LaTeX code spans, $$..$$, $..$, \(..\), \[..\].
+# A $..$ span follows pandoc's tex_math_dollars rule: the opening $ is followed
+# by a non-space, and the first $ after it closes the span only if a non-space
+# (or an escaped character) is right before it and no digit right after it;
+# otherwise that opening $ starts no math ("The $35 Pi and the $4 Pico").
 _TEX_SPAN_RE = re.compile(
-    r"`([^`]*)`\{=latex\}|(?<!\\)\$\$(.+?)(?<!\\)\$\$|(?<!\\)\$((?:\\.|[^$\\])+)\$"
+    r"`([^`]*)`\{=latex\}|(?<!\\)\$\$(.+?)(?<!\\)\$\$"
+    r"|(?<!\\)\$(?!\s)((?:\\.|[^$\\])*(?:\\.|[^$\\\s]))\$(?!\d)"
     r"|\\\((.+?)\\\)|\\\[(.+?)\\\]",
     re.S)
 _MATRIX_RE = re.compile(r"\\begin\{[bp]?matrix\}(.*?)\\end\{[bp]?matrix\}", re.S)
@@ -52,6 +57,12 @@ _LEFT_RIGHT_RE = re.compile(
 _BARE_BREAK_RE = re.compile(r"\s*\\\\\s*")
 _SKIP_RE = re.compile(r"\\!")
 _OPEN_BRACE, _CLOSE_BRACE = "\x01", "\x02"
+# Put before what \frac, \sqrt or \overline become, so a command right before
+# them ends there ("\omega\frac{a}{b}" is ωa/b, not "omegaa/b"); _detex drops it.
+_END_CMD = "\x04"
+# An argument with no braces: a control word (\alpha), a control symbol, or
+# a lone backslash at the end.
+_CONTROL_RE = re.compile(r"\\(?:[A-Za-z]+|.)?", re.S)
 _CMD_ARG_RE = re.compile(r"\\[A-Za-z]+\{([^{}]*)\}")
 _CMD_RE = re.compile(r"\\([A-Za-z]+)")
 _ESCAPED_RE = re.compile(r"\\([%_&#])")
@@ -71,6 +82,9 @@ _SYMBOLS.update(zip(
     "ΓΔΘΛΞΠΣΥΦΨΩ"))
 _SYMBOLS.update(langle="\u27e8", rangle="\u27e9", lfloor="\u230a",
                 rfloor="\u230b", lceil="\u2308", rceil="\u2309")
+# Braces go in as the escaped-brace placeholders: _inner drops bare braces.
+_SYMBOLS.update(vert="|", lvert="|", rvert="|", Vert="\u2016", lVert="\u2016",
+                rVert="\u2016", lbrace=_OPEN_BRACE, rbrace=_CLOSE_BRACE)
 _SYMBOLS.update(varepsilon="ε", vartheta="ϑ", varphi="φ", varrho="ϱ",
                 varsigma="ς", varpi="ϖ")
 _SUPERSCRIPT = dict(zip("0123456789+-=()ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ"))
@@ -101,11 +115,15 @@ def _delimiter(mo):
 
 def _brace_arg(text, i):
     """The argument starting at or after `i`: (contents, index after it), a
-    balanced {..} group or else one character; None when there is none."""
+    balanced {..} group, a control word (\\alpha) or else one character; None
+    when there is none."""
     while i < len(text) and text[i] == " ":
         i += 1
     if i >= len(text):
         return None
+    if text[i] == "\\":
+        mo = _CONTROL_RE.match(text, i)
+        return mo.group(0), mo.end()
     if text[i] != "{":
         return text[i], i + 1
     depth = 0
@@ -117,8 +135,8 @@ def _brace_arg(text, i):
 
 
 def _grouped(s):
-    """`s`, in parentheses when it is more than one term."""
-    return f"({s})" if re.search(r"[ +\-\u2212\u00b7\u00d7]", s) else s
+    """`s`, in parentheses when it is more than one term (a fraction is)."""
+    return f"({s})" if re.search(r"[ +\-\u2212\u00b7\u00d7/]", s) else s
 
 
 def _structure(text):
@@ -145,8 +163,8 @@ def _structure(text):
         elif name == "sqrt":
             rep = "\u221a" + _grouped(args[0])
         else:
-            rep = "".join(c + "\u0305" for c in args[0])
-        out.append(text[pos:mo.start()] + rep)
+            rep = "".join(c if c == _END_CMD else c + "\u0305" for c in args[0])
+        out.append(text[pos:mo.start()] + _END_CMD + rep)
         pos = i
 
 
@@ -173,7 +191,7 @@ def _detex(text):
     argument, \\frac, \\sqrt and \\overline spelled out, simple scripts as
     Unicode super/subscripts."""
     text = text.replace("\\{", _OPEN_BRACE).replace("\\}", _CLOSE_BRACE)
-    text = _inner(text)
+    text = _inner(text).replace(_END_CMD, "")
     return text.replace(_OPEN_BRACE, "{").replace(_CLOSE_BRACE, "}")
 
 

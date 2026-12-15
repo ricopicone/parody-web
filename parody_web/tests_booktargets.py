@@ -269,6 +269,43 @@ class CaptionTests(SimpleTestCase):
         from parody_web.booktargets import _plain
         self.assertEqual(_plain(r"Pay \$5 for TIM_2 and $6"), "Pay $5 for TIM_2 and $6")
 
+    def test_structure_does_not_glue_onto_a_command(self):
+        from parody_web.booktargets import _plain
+        self.assertEqual(_plain(r"$\omega\frac{a}{b}$"), "\u03c9a/b")
+        self.assertEqual(_plain(r"$2\pi\frac{d}{T}$"), "2\u03c0d/T")
+        self.assertEqual(_plain(r"$\omega\overline{x}$"), "\u03c9x\u0305")
+        self.assertEqual(_plain(r"$\overline{\frac{a}{b}}$"), "a\u0305/\u0305b\u0305")
+        for raw in (r"$\omega\frac{a}{b}$", r"$\omega\overline{x}$", r"$\frac\alpha\beta$"):
+            self.assertFalse(any(ord(c) < 32 for c in _plain(raw)), raw)
+
+    def test_structure_takes_a_control_word_as_an_argument(self):
+        from parody_web.booktargets import _plain
+        self.assertEqual(_plain(r"$\frac\alpha\beta$"), "\u03b1/\u03b2")
+        self.assertEqual(_plain(r"$\sqrt\pi$"), "\u221a\u03c0")
+        self.assertEqual(_plain(r"$\frac 12$"), "1/2")
+
+    def test_dollars_that_are_not_math(self):
+        from parody_web.booktargets import _plain
+        self.assertEqual(_plain("The $35 Pi and the $4 Pico"), "The $35 Pi and the $4 Pico")
+        self.assertEqual(_plain("Cost $5 or $6"), "Cost $5 or $6")
+        self.assertEqual(_plain("From $5 to $x$"), "From $5 to x")
+        self.assertEqual(_plain("$x$5"), "$x$5")
+        self.assertEqual(_plain("$ x$ and $x $"), "$ x$ and $x $")
+
+    def test_a_fraction_is_grouped_inside_another_form(self):
+        from parody_web.booktargets import _plain
+        self.assertEqual(_plain(r"$\sqrt{\frac{a}{b}}$"), "\u221a(a/b)")
+        self.assertEqual(_plain(r"$\frac{\frac{a}{b}}{c}$"), "(a/b)/c")
+
+    def test_more_delimiter_symbols(self):
+        from parody_web.booktargets import _plain
+        self.assertEqual(_plain(r"$\left\vert x\right\vert$"), "|x|")
+        self.assertEqual(_plain(r"$\left\lbrace x\right\rbrace$"), "{x}")
+        self.assertEqual(_plain(r"$\left\lVert x\right\rVert$"), "\u2016x\u2016")
+        self.assertEqual(_plain(r"$\left\lvert x\right\rvert$"), "|x|")
+        self.assertEqual(_plain(r"$\left\Vert y\right\Vert$"), "\u2016y\u2016")
+        self.assertEqual(_plain(r"$S = \lbrace\rbrace$"), "S = {}")
+
     def test_cut_keeps_combining_marks_with_their_letter(self):
         from parody_web.booktargets import _plain
         self.assertEqual(_plain("$" + r"\overline{s}" * 50 + "$"), "s\u0305" * 39 + "\u2026")
