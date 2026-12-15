@@ -258,6 +258,13 @@ class CaptionTests(SimpleTestCase):
         self.assertEqual(_plain(r"$\{a, b\}$"), "{a, b}")
         self.assertEqual(_plain(r"$\overline{\omega_{n}}$"), "\u03c9\u0305\u2099\u0305")
 
+    def test_left_right_with_backslash_delimiters(self):
+        from parody_web.booktargets import _plain
+        self.assertEqual(_plain(r"$\left\{x\right\}$"), "{x}")
+        self.assertEqual(_plain(r"$\left\|x\right\|$"), "\u2016x\u2016")
+        self.assertEqual(_plain(r"$\left\langle x\right\rangle$"), "\u27e8x\u27e9")
+        self.assertEqual(_plain(r"$\left\lfloor x\right\rfloor$"), "\u230ax\u230b")
+
     def test_escaped_dollar_is_not_math(self):
         from parody_web.booktargets import _plain
         self.assertEqual(_plain(r"Pay \$5 for TIM_2 and $6"), "Pay $5 for TIM_2 and $6")

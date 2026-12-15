@@ -47,7 +47,8 @@ _TEX_SPAN_RE = re.compile(
     re.S)
 _MATRIX_RE = re.compile(r"\\begin\{[bp]?matrix\}(.*?)\\end\{[bp]?matrix\}", re.S)
 _STRUCT_RE = re.compile(r"\\(frac|sqrt|overline)(?![A-Za-z])")
-_LEFT_RIGHT_RE = re.compile(r"\\(?:left|right)\s*(\\[{}]|[()\[\]|.])")
+_LEFT_RIGHT_RE = re.compile(
+    r"\\(?:left|right)(?![A-Za-z])\s*([\x01\x02]|\\\||\\[A-Za-z]+|[()\[\]|.])\s*")
 _BARE_BREAK_RE = re.compile(r"\s*\\\\\s*")
 _SKIP_RE = re.compile(r"\\!")
 _OPEN_BRACE, _CLOSE_BRACE = "\x01", "\x02"
@@ -68,6 +69,8 @@ _SYMBOLS.update(zip(
 _SYMBOLS.update(zip(
     "Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega".split(),
     "ΓΔΘΛΞΠΣΥΦΨΩ"))
+_SYMBOLS.update(langle="\u27e8", rangle="\u27e9", lfloor="\u230a",
+                rfloor="\u230b", lceil="\u2308", rceil="\u2309")
 _SYMBOLS.update(varepsilon="ε", vartheta="ϑ", varphi="φ", varrho="ϱ",
                 varsigma="ς", varpi="ϖ")
 _SUPERSCRIPT = dict(zip("0123456789+-=()ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ"))
@@ -86,6 +89,14 @@ def _script(mo):
 def _matrix(mo):
     rows = [r.split("&") for r in mo.group(1).split("\\\\") if r.strip()]
     return "[" + "; ".join(" ".join(c.strip() for c in r) for r in rows) + "]"
+
+
+def _delimiter(mo):
+    """The delimiter after \\left or \\right: a command is cleaned like any other; "." is no delimiter."""
+    d = mo.group(1)
+    if d[0] == "\\" and d[1:].isalpha():
+        return _SYMBOLS.get(d[1:], d[1:])
+    return {".": "", "\\|": "\u2016"}.get(d, d)
 
 
 def _brace_arg(text, i):
@@ -146,8 +157,7 @@ def _inner(text):
     prev = None
     while prev != text:  # nested wrappers
         prev, text = text, _CMD_ARG_RE.sub(r"\1", text)
-    text = _LEFT_RIGHT_RE.sub(
-        lambda m: "" if m.group(1) == "." else m.group(1).lstrip("\\"), text)
+    text = _LEFT_RIGHT_RE.sub(_delimiter, text)
     text = _BARE_BREAK_RE.sub("; ", text).strip()
     text = _SKIP_RE.sub("", text)
     text = _SPACING_RE.sub(" ", text)
