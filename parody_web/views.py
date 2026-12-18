@@ -181,11 +181,17 @@ def _chapter_nav(book, chapter, current=None, request=None):
     return out
 
 
-def _page_anchors(html):
+def _page_anchors(html, keep=frozenset()):
     """Subsection targets for the margin rail: <h2 id="..."> only.
 
     Some migrated sections carry headings with no id at all; those can't be
-    linked, so they are skipped rather than guessed at."""
+    linked, so they are skipped rather than guessed at.
+
+    `keep` is the book's variant option classes (variants.option_classes). A
+    heading that names each option in a span of its own ("Using MATLAB/Python
+    to …") keeps those spans, and its text is then safe html rather than plain
+    text (variants.heading_html); every other heading is plain text, as
+    before."""
     out = []
     for mo in _H2_ID_RE.finditer(html or ""):
         # Unescape as well as strip: the heading's html says "Reading &amp;
@@ -193,6 +199,8 @@ def _page_anchors(html):
         # read "Reading &amp; Writing" literally, ampersand entity and all.
         text = " ".join(_unescape(strip_tags(mo.group("text"))).split())
         if text:
+            if keep:
+                text = variants.heading_html(mo.group("text"), keep) or text
             out.append({"id": mo.group("id"), "text": text})
     return out
 
@@ -205,9 +213,35 @@ def _resolve_code(request, code):
     content, so we resolve to the LATEST visible edition that still contains the
     code (falling back to older editions if a newer one dropped it). Matching is
     case-insensitive. Returns the URL (with ?ed= and #anchor as needed) or None."""
+    return _find_code(request, code)[0]
+
+
+def _code_redirect(request, code):
+    """The redirect for a printed short code, or None when it names nothing.
+
+    A reader's ?<dimension>=<option> goes along (an instructor shares
+    /2q?analysis=python) and is remembered here too, checked against the
+    edition the code lands in."""
+    target, book = _find_code(request, code)
+    return _variant_redirect(request, book, target) if target else None
+
+
+def _variant_redirect(request, book, target):
+    """redirect(target), keeping the reader's valid variant choice in the url
+    and remembering it (cookie, account); plain redirect(target) for a book
+    without variants."""
+    if book is None or not variants._declared(book):
+        return redirect(target)
+    response = redirect(variants.carry_query(request, book, target))
+    variants.remember_query(request, response, book)
+    return response
+
+
+def _find_code(request, code):
+    """_resolve_code's (url, edition it is in), or (None, None)."""
     code = (code or "").strip().lstrip("#").lower()
     if not code:
-        return None
+        return None, None
     owner = _can_view_drafts(request)
     editions = [b for b in _editions(_book_slug(request)) if owner or not b.draft]
     # newest edition first ("latest that still has it")
@@ -215,7 +249,7 @@ def _resolve_code(request, code):
         ed_q = _ed_query(book)
         for ch in visible_chapters(book, request):
             if ch.hash and ch.hash.lower() == code:
-                return reverse("parody_web:chapter", args=[ch.slug]) + ed_q
+                return reverse("parody_web:chapter", args=[ch.slug]) + ed_q, book
         # Through the same filter as the chapter branch above. This walked
         # every section regardless, so a code printed against a section of an
         # unreleased chapter redirected a student straight at it — the section
@@ -225,13 +259,13 @@ def _resolve_code(request, code):
             base = reverse("parody_web:section",
                            args=[sec.chapter.slug, sec.slug])
             if sec.hash and sec.hash.lower() == code:
-                return base + ed_q
+                return base + ed_q, book
             for a in (sec.anchors or []):
                 if code in ((a.get("hash") or "").lower(),
                             (a.get("id") or "").lower()):
                     anchor = a.get("id") or ""
-                    return base + ed_q + (f"#{anchor}" if anchor else "")
-    return None
+                    return base + ed_q + (f"#{anchor}" if anchor else ""), book
+    return None, None
 
 
 def index(request):
@@ -242,13 +276,17 @@ def index(request):
         sections = visible_sections(ch, request)
         if sections:
             chapters.append((ch, sections))
-    return render(request, "parody_web/index.html", {
+    response = render(request, "parody_web/index.html", {
         "book": book, "editions": editions, "chapters": chapters,
         "ed_query": _ed_query(book),
         "public": public, "systems_list": book.parts or [],
         "meta_description": book.description or f"{book.title} — companion site.",
         "canonical_url": request.build_absolute_uri(request.path),
         **_print_context(request, book)})
+    # /?analysis=python is a link an instructor hands out: the home page shows
+    # no variant, but the choice holds for every page the reader opens next
+    variants.remember_query(request, response, book)
+    return response
 
 
 _INDEX_SPAN_RE = re.compile(
@@ -375,21 +413,40 @@ def search(request):
         if not _can_view_drafts(request):
             qs = qs.exclude(draft=True)
         for s in qs:
-            snips = _snippets(s.plain, q)
+            plain = _reader_plain(request, book, s)
+            snips = _snippets(plain, q)
             if not snips:
                 continue
             results.append({
                 "title": s.title, "number": s.number, "chapter": s.chapter.title,
                 "url": reverse("parody_web:section", args=[s.chapter.slug, s.slug]) + edq,
-                "snippets": snips, "count": s.plain.lower().count(q.lower()),
+                "snippets": snips, "count": plain.lower().count(q.lower()),
                 "gated": s.preview,
             })
         results.sort(key=lambda r: -r["count"])
-    return render(request, "parody_web/search.html", {
+    response = render(request, "parody_web/search.html", {
         "book": book, "editions": editions, "q": q, "results": results,
         "ed_query": edq, "public": not get_policy().reads_full_text(request),
         "meta_description": f"Search inside {book.title}.",
         "canonical_url": request.build_absolute_uri(request.path)})
+    return variants.finish(request, response, book)
+
+
+def _reader_plain(request, book, section):
+    """The section's search text in the reader's option of each variant.
+
+    The stored `plain` holds every option, so a search finds Python-only text
+    too; but a snippet read "In MATLABPython, …". The snippet is cut from the
+    option the reader sees (print's, for one who has not chosen), and a
+    section whose match is only in another option is not a result for them.
+    """
+    if not (book.variants and section.variants):
+        return section.plain
+    from .management.commands.import_artifact import _plain_text
+
+    return _plain_text(variants.shown_only(
+        staffonly.strip_staff_only(section.html or ""), book,
+        variants.reader_choices(request, book)))
 
 
 def chapter_detail(request, chapter_slug):
@@ -405,9 +462,9 @@ def chapter_detail(request, chapter_slug):
     if chapter is None:
         # A printed short code with a trailing slash (e.g. /q9/) lands here too;
         # try resolving it before giving up.
-        target = _resolve_code(request, chapter_slug)
-        if target:
-            return redirect(target)
+        response = _code_redirect(request, chapter_slug)
+        if response is not None:
+            return response
         raise Http404(f"no chapter {chapter_slug!r}")
     policy = get_policy()
     public = not policy.reads_full_text(request)
@@ -438,8 +495,8 @@ def chapter_detail(request, chapter_slug):
         "leadin_html": leadin_html,
         "first": first, "public": public, "preview": preview,
         "next_path": request.get_full_path(),
-        "meta_description": _excerpt(
-            staffonly.strip_staff_only(leadin.html) if leadin else "")
+        "meta_description": _excerpt(variants.shown_only(
+            staffonly.strip_staff_only(leadin.html), book) if leadin else "")
         or f"{chapter.title} — {book.title}.",
         "canonical_url": request.build_absolute_uri(request.path),
         **_answers_context(request, answers),
@@ -502,7 +559,8 @@ def section_detail(request, chapter_slug, section_slug):
         "chapter_nav": _chapter_nav(book, section.chapter, current=section,
                                     request=request),
         "page_anchors": [] if preview else _page_anchors(
-            reader_html if section.variants else section.html),
+            reader_html if section.variants else section.html,
+            variants.option_classes(book) if section.variants else frozenset()),
         "prev": prev_s, "next": next_s,
         # The artifact html usually carries its own <h1>; only render the
         # template title when it doesn't (e.g. chapter "lead-in" intros). A
@@ -514,8 +572,10 @@ def section_detail(request, chapter_slug, section_slug):
         "preview": preview,
         "next_path": request.get_full_path(),
         # the description is served to crawlers, so it must be the public
-        # text even when the reader in front of us is staff
-        "meta_description": _excerpt(staffonly.strip_staff_only(section.html)),
+        # text even when the reader in front of us is staff — and print's
+        # text where a section has variants, not every option's run together
+        "meta_description": _excerpt(variants.shown_only(
+            staffonly.strip_staff_only(section.html), book)),
         "canonical_url": request.build_absolute_uri(request.path),
         **_answers_context(request, answers),
         **_print_context(request, book, section),
@@ -1096,11 +1156,18 @@ def solution_detail(request, chapter_slug, section_slug, exercise_id):
         ctx = dict(base)
         ctx.update(policy.solution_denied_context(request, section, exercise_id))
         return render(request, "parody_web/solution_denied.html", ctx, status=403)
+    html = staffonly.for_reader(request, entry.get("content") or "")
+    # the solution's own dimensions, not its section's: a section's MATLAB and
+    # Python may stop at the problem, and a switch that changes nothing on the
+    # page is noise
+    used = variants.dimensions_in(html, book) if book.variants else []
+    if used:
+        html = variants.for_reader(
+            html, book, variants.reader_choices(request, book))
     response = render(request, "parody_web/solution.html",
-                      dict(base, solution_html=_for_variants(
-                          request, book, section, staffonly.for_reader(
-                              request, entry.get("content") or "")),
-                           **_variant_context(request, book, section)))
+                      dict(base, solution_html=html,
+                           **(variants.page_context(request, book, used)
+                              if book.variants else {})))
     return variants.finish(request, response, book)
 
 
@@ -1126,20 +1193,28 @@ def code_redirect(request, code):
     """A short code printed in the book (/q9) → 302 to its canonical page. Falls
     back to the chapter landing page if the token is actually a chapter slug
     typed without a trailing slash, so /chapter behaves like /chapter/."""
-    target = _resolve_code(request, code)
-    if target:
-        return redirect(target)
+    response = _code_redirect(request, code)
+    if response is not None:
+        return response
     book, _ = _resolve_book(request)
     if Chapter.objects.filter(book=book, slug=code).exists():
-        return redirect(reverse("parody_web:chapter", args=[code]) + _ed_query(book))
+        return _variant_redirect(
+            request, book,
+            reverse("parody_web:chapter", args=[code]) + _ed_query(book))
     raise Http404(f"no code {code!r}")
 
 
 def go_code(request):
     """The index 'go to a code' box submits here (?code=…); resolve and redirect,
     or bounce back to the index if it doesn't match anything."""
-    target = _resolve_code(request, request.GET.get("code", ""))
-    return redirect(target or reverse("parody_web:index"))
+    response = _code_redirect(request, request.GET.get("code", ""))
+    if response is not None:
+        return response
+    try:
+        book, _ = _resolve_book(request)
+    except Http404:
+        book = None
+    return _variant_redirect(request, book, reverse("parody_web:index"))
 
 
 def sitemap_xml(request):

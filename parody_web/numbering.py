@@ -910,7 +910,11 @@ def _label_idless_example_boxes(html, labels):
     pending = list(labels)
 
     def rep(mo):
-        return _example_label(pending.pop(0))(mo) if pending else mo.group(0)
+        if not pending:
+            return mo.group(0)
+        # None: a copy in a variant option print leaves out, whose counterpart
+        # print does not have either — an example, but no number
+        return _example_label(pending.pop(0) or "Example")(mo)
 
     return _IDLESS_EXAMPLE_RE.sub(rep, html)
 
@@ -934,11 +938,11 @@ _VOID_TAGS = frozenset(
 class _FloatScan(HTMLParser):
     """The figures and tables of one section's html, in document order.
 
-    Each is a dict: kind ("figure" or "table"), id (or None), and cap_at — the
-    offset just past its own caption's opening tag, where a label goes, or
-    None when it has no caption. A float's insides are never counted again: a
-    subfigure panel shares its float's number, and so does a table inside a
-    figure or a sub-table panel. An algorithm is a float of its own series,
+    Each is a dict: kind ("figure" or "table"), id (or None), at — the offset
+    of its opening tag — and cap_at — the offset just past its own caption's
+    opening tag, where a label goes, or None when it has no caption. A float's
+    insides are never counted again: a subfigure panel shares its float's
+    number, and so does a table inside a figure or a sub-table panel. An algorithm is a float of its own series,
     numbered elsewhere, and swallows its insides the same way.
     """
 
@@ -984,7 +988,8 @@ class _FloatScan(HTMLParser):
                 self._cur["inner"].append(
                     {"kind": self._anchored.get(inner) or (
                         "table" if inner.startswith("tbl:") else "figure"),
-                     "id": inner, "cap_at": None, "text": ""})
+                     "id": inner, "cap_at": None, "text": "",
+                     "at": self._offset()})
             if tag == self._tag and tag not in _VOID_TAGS:
                 self._depth += 1
             cap = "figcaption" if self._tag == "figure" else "caption"
@@ -1016,7 +1021,8 @@ class _FloatScan(HTMLParser):
         if fid:
             self._seen.add(fid)
         self._cur = {"kind": kind, "id": fid, "cap_at": None, "text": "",
-                     "inner": [], "pending": tag == "table" and not fid}
+                     "inner": [], "pending": tag == "table" and not fid,
+                     "at": self._offset()}
         if tag in _VOID_TAGS:
             self._finish()
         else:
@@ -1064,6 +1070,74 @@ def _float_sequence(html, anchored=None):
     return _FloatScan(html or "", anchored).floats
 
 
+class _PrintCopy:
+    """Which parts of one section's html print sets, for numbering.
+
+    A section with reader-selectable variants carries every option on the web
+    (`<div class="analysis-matlab">` beside `<div class="analysis-python">`),
+    and print sets only each dimension's default. Numbers follow print. An
+    item with an id is one item in every option (counted once, by id); an
+    id-less one is matched by place: an item in another option takes the
+    number of the item in the same place of the default option's block next
+    to it, and none when there is no such item, as print has none.
+    """
+
+    def __init__(self, html, declaration):
+        from .variants import option_blocks
+
+        self.blocks = option_blocks(html, declaration) if declaration else []
+        # A run of option blocks of one dimension with only white space or
+        # comments between them is one choice: its blocks are counterparts.
+        self._run = {}
+        tops = sorted((b for b in self.blocks if not any(
+            o is not b and o[2] == b[2] and o[0] <= b[0] and b[1] <= o[1]
+            for o in self.blocks)), key=lambda b: (b[2], b[0]))
+        run = []
+        for b in tops:
+            if run and (run[-1][2] != b[2] or not _BLANK_RE.fullmatch(
+                    html[run[-1][1]:b[0]])):
+                run = []
+            run.append(b)
+            self._run[b] = run
+        self._numbers = {}    # (default block, series) -> numbers, in order
+        self._later = []      # id-less items in another option, to resolve
+
+    def hidden(self, at):
+        """The outermost block print leaves out that holds offset `at`."""
+        return next((b for b in self.blocks if not b[4] and b[0] <= at < b[1]),
+                    None)
+
+    def counted(self, at, series, number):
+        """Record an id-less item print numbers, for its counterparts."""
+        for b in self.blocks:
+            if b[4] and b[0] <= at < b[1]:
+                self._numbers.setdefault((b, series), []).append(number)
+
+    def defer(self, block, series, seq, label):
+        """Hold a place in `seq` for an id-less item in `block`; resolve()
+        fills it with label(number of its counterpart), or None."""
+        place = sum(1 for d in self._later if d[2] == block and d[3] == series)
+        seq.append(None)
+        self._later.append((seq, len(seq) - 1, block, series, place, label))
+
+    def resolve(self):
+        for seq, i, block, series, place, label in self._later:
+            run = self._run.get(block, [])
+            if block in run:
+                k = run.index(block)
+                # the nearest default block of the run, the one before first
+                twin = min((b for b in run if b[4]), default=None,
+                           key=lambda b: (abs(run.index(b) - k),
+                                          run.index(b) > k))
+            else:
+                twin = None
+            numbers = self._numbers.get((twin, series), [])
+            seq[i] = label(numbers[place]) if place < len(numbers) else None
+
+
+_BLANK_RE = re.compile(r"(?:\s|<!--.*?-->)*", re.S)
+
+
 def _is_algorithm(fid):
     """<figure id="alg:…"> is an algorithm: its own series, never a figure."""
     return (fid or "").split(":")[0] in ("al", "alg")
@@ -1085,7 +1159,9 @@ def _label_unanchored_floats(html, anchored, labels):
             continue
         queue = queues.get(f["kind"])
         if queue:
-            edits.append((f["cap_at"], queue.pop(0)))
+            label = queue.pop(0)
+            if label:   # None: a variant copy print has no number for
+                edits.append((f["cap_at"], label))
     for at, label in sorted(edits, reverse=True):
         html = html[:at] + f'<span class="fignum">{label}:</span> ' + html[at:]
     return html
@@ -1664,15 +1740,37 @@ def number_artifact(data, references=None, edition_query="",
             # thmctr/examplectr for every box, while the build anchors only a
             # box with an id. Counting anchors left a bare `::: definition`
             # unnumbered AND moved every later number off the PDF's (task
-            # #741). The anchor loop below looks these numbers up.
+            # #741). The anchor loop below looks these numbers up. A section
+            # with variants carries every option, and print counts only the
+            # default's (_PrintCopy): a box or float with an id is counted
+            # once, and an id-less one in another option takes its
+            # counterpart's number.
+            printed = _PrintCopy(sec.get("html") or "", data.get("variants"))
             box_nums = {}
             idless_boxes = []     # [type, number, claimed] per id-less box, in order
             for bmo in _NUMBERED_BOX_RE.finditer(sec.get("html") or ""):
                 bt = bmo.group(1) or bmo.group(2)
                 bkey = _COUNTER_KEY.get(bt, bt)
+                bid = _ENV_ID_RE.search(bmo.group(0))
+                if bid and bid.group(1) in box_nums:
+                    # the same box in another option of a variant: one box,
+                    # one number, which every copy shows (pass 2 labels by id)
+                    continue
+                if not (bid and bid.group(1)):
+                    hidden = printed.hidden(bmo.start())
+                    if hidden is not None:
+                        # an id-less box print leaves out: it takes its
+                        # counterpart's number, or none
+                        if bt == "example":
+                            printed.defer(hidden, bkey, example_seq.setdefault(
+                                (ch["slug"], sec["slug"]), []), lambda n: n)
+                        elif "data-env-type" in bmo.group(0):
+                            printed.defer(hidden, bkey, env_seq.setdefault(
+                                (ch["slug"], sec["slug"]), []),
+                                lambda n, bt=bt: f"{_TYPE_LABELS[bt]} {n}")
+                        continue
                 type_counters[bkey] = type_counters.get(bkey, 0) + 1
                 bnum = f"{cnum}.{type_counters[bkey]}"
-                bid = _ENV_ID_RE.search(bmo.group(0))
                 if bid and bid.group(1):
                     box_nums[bid.group(1)] = bnum
                     if bt == "example":
@@ -1682,6 +1780,7 @@ def number_artifact(data, references=None, edition_query="",
                             f"{_TYPE_LABELS[bt]} {bnum}"
                 else:
                     idless_boxes.append([bt, bnum, False])
+                    printed.counted(bmo.start(), bkey, bnum)
                     if bt == "example":
                         example_seq.setdefault(
                             (ch["slug"], sec["slug"]), []).append(bnum)
@@ -1705,6 +1804,16 @@ def number_artifact(data, references=None, edition_query="",
             float_nums = {}
             for fl in _float_sequence(sec.get("html") or "", anchored):
                 fk = fl["kind"]
+                if fl["id"] is None:
+                    hidden = printed.hidden(fl["at"])
+                    if hidden is not None:
+                        # an id-less float print leaves out (one with an id is
+                        # met once, whichever option it is in: _FloatScan)
+                        printed.defer(
+                            hidden, fk, float_seq.setdefault(
+                                (ch["slug"], sec["slug"]), {}).setdefault(fk, []),
+                            lambda n, fk=fk: f"{_TYPE_LABELS[fk]} {n}")
+                        continue
                 type_counters[fk] = type_counters.get(fk, 0) + 1
                 fnum = f"{cnum}.{type_counters[fk]}"
                 if fl["id"] in anchored:
@@ -1712,6 +1821,9 @@ def number_artifact(data, references=None, edition_query="",
                 elif fl["cap_at"] is not None:
                     float_seq.setdefault((ch["slug"], sec["slug"]), {}) \
                         .setdefault(fk, []).append(f"{_TYPE_LABELS[fk]} {fnum}")
+                    if fl["id"] is None:
+                        printed.counted(fl["at"], fk, fnum)
+            printed.resolve()
 
             # non-heading targets (figures, tables, equations, exercises, …),
             # numbered per chapter per type in anchor (document) order. The
@@ -2055,7 +2167,7 @@ def number_artifact(data, references=None, edition_query="",
             for eid, enum in example_caps.get(sec["slug"], {}).items():
                 html = _label_example_box(html, eid, f"Example {enum}")
             html = _label_idless_example_boxes(
-                html, [f"Example {n}"
+                html, [n and f"Example {n}"
                        for n in example_seq.get((ch["slug"], sec["slug"]), [])])
 
             # exercises/lab problems: rewrite the filter's Tailwind box into the

@@ -977,7 +977,11 @@ vanishing.
 
 A book can declare dimensions the reader chooses between, such as `analysis`: MATLAB or Python. Each section carries every option in elements classed `<dimension>-<option>`, and the page hides the ones the reader did not choose. A book with no declaration is served exactly as before.
 
-A reader's choice is the first valid of: `?<dimension>=<option>` in the url (which also saves it), the cookie `parody_variant_<dimension>`, the account's saved choice (below), the book's declared default. A value that is not one of the book's declared options is ignored.
+A reader's choice is the first valid of: `?<dimension>=<option>` in the url (which also saves it), the account's saved choice (below, signed-in readers only), the cookie `parody_variant_<dimension>`, the book's declared default. The account outranks the cookie, and a cookie that disagrees with the account is rewritten to match. A value that is not one of the book's declared options is ignored.
+
+`?<dimension>=<option>` also works on the home page and on a printed short code (`/2q?analysis=python`, `/go/?code=2q&analysis=python`): the choice is saved there and carried onto the page the code redirects to. The switch's script takes the parameter back out of the address when the reader changes their choice, so a reload keeps the new one.
+
+Numbering follows print, which sets each dimension's default option only: a numbered item that has an id is counted once whichever options it appears in, and an id-less one in another option takes the number of the item in the same place of the default option's block beside it (none if there is none). The margin rail keeps each option's span in a heading such as "Using MATLAB/Python to …", so it shows the reader's option. The meta description is print's text; a search snippet is the reader's option's text.
 
 The cookie is `parody_variant_<dimension>`, path `/`, one year, `SameSite=Lax`. The page also saves a choice by POSTing `dimension` and `option` to `variant/` (CSRF-protected; 204 on success, 400 for an unknown dimension or option).
 
