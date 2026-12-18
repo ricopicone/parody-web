@@ -67,3 +67,52 @@ test('an id inside a hidden option of ANOTHER dimension stays aside', () => {
   swapIds(root, 'analysis', ['matlab', 'python'], 'python', []);
   assert.equal(inner.attrs.id, 'fig', 'restored when its box is shown');
 });
+
+const { withoutParam, choose } = globalThis.parodyVariants;
+
+test('withoutParam drops only that parameter', () => {
+  assert.equal(withoutParam('?analysis=python', 'analysis'), '');
+  assert.equal(withoutParam('?ed=b&analysis=python', 'analysis'), '?ed=b');
+  assert.equal(withoutParam('?analysis=python&ed=b&q=a%20b', 'analysis'),
+               '?ed=b&q=a%20b');
+  assert.equal(withoutParam('?ed=b', 'analysis'), '?ed=b');
+  assert.equal(withoutParam('', 'analysis'), '');
+  assert.equal(withoutParam('?analysisx=1&analysis', 'analysis'), '?analysisx=1');
+});
+
+test('choosing drops the dimension from the url, keeping the rest', () => {
+  const link = (option) => ({
+    attrs: { 'data-option': option },
+    getAttribute(n) { return this.attrs[n]; },
+    setAttribute(n, v) { this.attrs[n] = v; },
+    removeAttribute(n) { delete this.attrs[n]; },
+    hasAttribute(n) { return n in this.attrs; },
+  });
+  const sw = {
+    links: [link('matlab'), link('python')],
+    getAttribute(n) { return n === 'data-dimension' ? 'analysis' : null; },
+    querySelectorAll() { return this.links; },
+  };
+  const calls = [];
+  const saved = {};
+  for (const k of ['document', 'location', 'history']) saved[k] = globalThis[k];
+  globalThis.document = {
+    cookie: '',
+    documentElement: { setAttribute() {} },
+    querySelectorAll(sel) { return sel.startsWith('.variant-switch') ? [sw] : []; },
+  };
+  globalThis.location = { search: '?ed=b&analysis=python', pathname: '/one/alpha/',
+                          hash: '#fig:x', protocol: 'http:' };
+  globalThis.history = { state: null, replaceState(...a) { calls.push(a); } };
+  try {
+    choose('analysis', 'matlab');
+    assert.deepEqual(calls, [[null, '', '/one/alpha/?ed=b#fig:x']]);
+    assert.match(globalThis.document.cookie, /^parody_variant_analysis=matlab;/);
+    calls.length = 0;
+    globalThis.location.search = '?ed=b';
+    choose('analysis', 'python');
+    assert.deepEqual(calls, [], 'nothing to drop: the url is left alone');
+  } finally {
+    for (const k of Object.keys(saved)) globalThis[k] = saved[k];
+  }
+});

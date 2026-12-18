@@ -4,7 +4,8 @@
    hides the others. A click on a switch link changes that attribute in place,
    moves ids between the shown and hidden copies (a figure exists in each, and
    only the shown one may hold the anchor), remembers the choice in a cookie
-   and, for a signed-in reader, tells the server. No reload, no scroll. */
+   and, for a signed-in reader, tells the server, and takes a ?<dimension>=
+   the reader arrived with out of the url. No reload, no scroll. */
 (function () {
   'use strict';
   var COOKIE_PREFIX = 'parody_variant_';
@@ -52,6 +53,19 @@
     return '';
   }
 
+  // `search` (location.search) without the `name` parameter; every other
+  // parameter is kept as written.
+  function withoutParam(search, name) {
+    var query = search.charAt(0) === '?' ? search.slice(1) : search;
+    if (!query) return search;
+    var kept = query.split('&').filter(function (pair) {
+      var key = pair.split('=')[0];
+      try { key = decodeURIComponent(key.replace(/\+/g, ' ')); } catch (e) {}
+      return key !== name;
+    });
+    return kept.length ? '?' + kept.join('&') : '';
+  }
+
   function choose(dimension, option) {
     var root = document.documentElement;
     var switches = document.querySelectorAll(
@@ -80,6 +94,16 @@
     document.cookie = COOKIE_PREFIX + dimension + '=' + encodeURIComponent(option) +
       '; path=/; max-age=' + MAX_AGE + '; SameSite=Lax' +
       (location.protocol === 'https:' ? '; Secure' : '');
+    // A ?<dimension>=… the reader arrived with outranks the cookie: left in
+    // the url, a reload would undo this choice and overwrite the cookie.
+    var search = withoutParam(location.search, dimension);
+    if (search !== location.search && typeof history !== 'undefined' &&
+        history.replaceState) {
+      try {
+        history.replaceState(history.state, '',
+          location.pathname + search + location.hash);
+      } catch (e) { /* the cookie holds the choice; only a reload is wrong */ }
+    }
     var url = switches.length && switches[0].getAttribute('data-save-url');
     if (url) {
       var body = new URLSearchParams();
@@ -94,7 +118,7 @@
     }
   }
 
-  var api = { swapIds: swapIds };
+  var api = { swapIds: swapIds, withoutParam: withoutParam, choose: choose };
   if (typeof globalThis !== 'undefined') globalThis.parodyVariants = api;
 
   if (typeof document === 'undefined') return;
