@@ -973,12 +973,35 @@ the annotator's stylesheet link too. A test pins the annotator's version, so
 if it ever changes the suite fails rather than the stylesheet silently
 vanishing.
 
+## Variants (reader-selectable options)
+
+A book can declare dimensions the reader chooses between, such as `analysis`: MATLAB or Python. Each section carries every option in elements classed `<dimension>-<option>`, and the page hides the ones the reader did not choose. A book with no declaration is served exactly as before.
+
+A reader's choice is the first valid of: `?<dimension>=<option>` in the url (which also saves it), the cookie `parody_variant_<dimension>`, the account's saved choice (below), the book's declared default. A value that is not one of the book's declared options is ignored.
+
+The cookie is `parody_variant_<dimension>`, path `/`, one year, `SameSite=Lax`. The page also saves a choice by POSTing `dimension` and `option` to `variant/` (CSRF-protected; 204 on success, 400 for an unknown dimension or option).
+
+To keep the choice with the account, point `PARODY_WEB_VARIANT_STORE` at an object with two methods:
+
+```python
+PARODY_WEB_VARIANT_STORE = "core.variants.store"
+
+class Store:
+    def get(self, user, dimension):  # -> option key or None
+        ...
+    def set(self, user, dimension, option):  # -> None
+        ...
+```
+
+Only signed-in readers reach the store. An exception from either method is swallowed and the reader gets the cookie or the default. A setting that cannot be imported raises `ImproperlyConfigured`.
+
 ## Settings reference
 
 | setting | default | meaning |
 |---|---|---|
 | `PARODY_WEB_ACCESS_POLICY` | `""` (uses `DefaultPolicy`) | dotted path to the access policy class |
 | `PARODY_WEB_BOOK_RESOLVER` | `""` (uses `BOOK_SLUG`) | dotted path to a `callable(request) -> slug` choosing the book per request |
+| `PARODY_WEB_VARIANT_STORE` | `""` (cookie only) | dotted path to an object with `get(user, dimension)` and `set(user, dimension, option)`, keeping a signed-in reader's variant choice with the account |
 | `PARODY_WEB_THEME` | `{}` | colour and font token overrides; keyed by book slug on a multi-book deployment |
 | `BOOK_SLUG` | the only imported book | the book to serve when the resolver declines or is unset |
 | `PARODY_WEB_PRINT_ROOT` | `""` (feature off) | directory holding the full-book print PDFs; must NOT be inside `MEDIA_ROOT` |

@@ -100,3 +100,227 @@ class VariantFloatNumberingTests(TestCase):
         html = _numbered(_both(block))
         self.assertEqual(html.count("Algorithm 1.1"), 2, html)
         self.assertNotIn("Algorithm 1.2", html)
+
+
+# --- the reader's choice -----------------------------------------------
+
+from django.contrib.auth import get_user_model  # noqa: E402
+from django.core.exceptions import ImproperlyConfigured  # noqa: E402
+from django.test import Client, override_settings  # noqa: E402
+
+from parody_web import variants as V  # noqa: E402
+
+
+class _Store:
+    """A host's per-account store, recording what it is asked."""
+    value = None
+    sets = []
+
+    @classmethod
+    def get(cls, user, dimension):
+        return cls.value
+
+    @classmethod
+    def set(cls, user, dimension, option):
+        cls.sets.append((user.username, dimension, option))
+
+
+class _BrokenStore:
+    @staticmethod
+    def get(user, dimension):
+        raise RuntimeError("down")
+
+    @staticmethod
+    def set(user, dimension, option):
+        raise RuntimeError("down")
+
+
+STORE = _Store
+BROKEN = _BrokenStore
+USE_STORE = {"PARODY_WEB_VARIANT_STORE": "parody_web.tests_variants.STORE"}
+URL = "/one/alpha/"
+
+
+class ChoiceTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.book = import_artifact(artifact())
+
+    def setUp(self):
+        _Store.value, _Store.sets = None, []
+
+    def choice(self, response):
+        return response.context["variant_choices"]["analysis"]
+
+    def test_choice_precedence(self):
+        c = Client()
+        self.assertEqual(self.choice(c.get(URL)), "matlab")
+        c.cookies["parody_variant_analysis"] = "python"
+        self.assertEqual(self.choice(c.get(URL)), "python")
+        self.assertEqual(self.choice(c.get(URL + "?analysis=matlab")), "matlab")
+        user = get_user_model().objects.create_user("ann", password="x")
+        _Store.value = "python"
+        with override_settings(**USE_STORE):
+            fresh = Client()
+            fresh.force_login(user)
+            self.assertEqual(self.choice(fresh.get(URL)), "python")
+            fresh.cookies["parody_variant_analysis"] = "matlab"
+            self.assertEqual(self.choice(fresh.get(URL)), "matlab")
+
+    def test_invalid_values_ignored(self):
+        c = Client()
+        c.cookies["parody_variant_analysis"] = "octave"
+        r = c.get(URL + "?analysis=<script>alert(1)</script>")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.choice(r), "matlab")
+        body = r.content.decode()
+        self.assertNotIn("octave", body)
+        self.assertNotIn("<script>alert", body)
+        self.assertNotIn("parody_variant_analysis", r.cookies)
+
+    def test_query_sets_cookie_and_store(self):
+        user = get_user_model().objects.create_user("bob", password="x")
+        with override_settings(**USE_STORE):
+            anon = Client().get(URL + "?analysis=python")
+            self.assertEqual(_Store.sets, [])
+            signed = Client()
+            signed.force_login(user)
+            r = signed.get(URL + "?analysis=python")
+        for resp in (anon, r):
+            morsel = resp.cookies["parody_variant_analysis"]
+            self.assertEqual(morsel.value, "python")
+            self.assertEqual(morsel["max-age"], 31536000)
+            self.assertEqual(morsel["samesite"], "Lax")
+            self.assertEqual(morsel["path"], "/")
+        self.assertEqual(_Store.sets, [("bob", "analysis", "python")])
+
+    def test_store_errors_swallowed(self):
+        user = get_user_model().objects.create_user("cy", password="x")
+        with override_settings(
+                PARODY_WEB_VARIANT_STORE="parody_web.tests_variants.BROKEN"):
+            c = Client()
+            c.force_login(user)
+            r = c.get(URL)
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(self.choice(r), "matlab")
+            self.assertEqual(c.get(URL + "?analysis=python").status_code, 200)
+
+    def test_unimportable_store_is_misconfiguration(self):
+        with override_settings(PARODY_WEB_VARIANT_STORE="no.such.store"):
+            with self.assertRaises(ImproperlyConfigured):
+                V.get_store()
+
+    def test_vary_cookie(self):
+        self.assertIn("Cookie", Client().get(URL).headers["Vary"])
+
+    def test_page_context(self):
+        ctx = Client().get(URL).context
+        (switch,) = ctx["variant_switches"]
+        self.assertEqual(switch["name"], "analysis")
+        self.assertEqual(
+            [(o["key"], o["selected"]) for o in switch["options"]],
+            [("matlab", True), ("python", False)])
+        self.assertIn('html[data-variant-analysis="python"] '
+                      '.analysis-matlab{display:none!important}',
+                      ctx["variant_css"])
+        self.assertEqual(ctx["variant_save_url"], "")
+        self.assertEqual(ctx["print_variant_labels"], ["MATLAB"])
+
+    def test_hidden_option_ids_moved_in_page(self):
+        data = artifact()
+        data["chapters"][0]["sections"][0]["html"] = (
+            '<div class="analysis-matlab"><p id="p:x">M</p></div>'
+            '<div class="analysis-python"><p id="p:x">P</p></div>')
+        import_artifact(data)
+        body = Client().get(URL + "?analysis=python").content.decode()
+        self.assertEqual(body.count(' id="p:x"'), 1)
+        self.assertEqual(body.count('data-variant-id="p:x"'), 1)
+        self.assertIn('data-variant-id="p:x"', body)
+
+    def test_book_without_variants_unchanged(self):
+        data = artifact(with_variants=False)
+        data["slug"] = "plain-book"
+        import_artifact(data)
+        Book.objects.filter(slug="var-book").delete()
+        r = Client().get(URL + "?analysis=python")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("parody_variant_analysis", r.cookies)
+        self.assertNotIn("variant_choices", r.context)
+
+
+class SetVariantTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        import_artifact(artifact())
+
+    def test_set_variant_endpoint(self):
+        c = Client()
+        r = c.post("/variant/", {"dimension": "analysis", "option": "python"})
+        self.assertEqual(r.status_code, 204)
+        self.assertEqual(r.cookies["parody_variant_analysis"].value, "python")
+        for bad in ({"dimension": "analysis", "option": "octave"},
+                    {"dimension": "nope", "option": "python"}, {}):
+            self.assertEqual(c.post("/variant/", bad).status_code, 400)
+        self.assertEqual(c.get("/variant/").status_code, 405)
+
+    def test_requires_csrf(self):
+        c = Client(enforce_csrf_checks=True)
+        r = c.post("/variant/", {"dimension": "analysis", "option": "python"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_store_set_for_signed_in(self):
+        _Store.sets = []
+        user = get_user_model().objects.create_user("di", password="x")
+        c = Client()
+        c.force_login(user)
+        with override_settings(**USE_STORE):
+            c.post("/variant/", {"dimension": "analysis", "option": "python"})
+        self.assertEqual(_Store.sets, [("di", "analysis", "python")])
+        self.assertTrue(
+            V.page_context(_req(c, user), Book.objects.get(slug="var-book"),
+                           ["analysis"])["variant_save_url"].endswith("/variant/"))
+
+
+def _req(client, user):
+    from django.test import RequestFactory
+    r = RequestFactory().get("/")
+    r.user = user
+    return r
+
+
+BOOK = Book(variants=DECLARATION)
+CH = {"analysis": "python"}
+
+
+class ForReaderTests(TestCase):
+    def test_for_reader_moves_ids_in_unselected_option(self):
+        html = ('<div class="analysis-matlab"><figure id="fig:x"><div>in</div>'
+                '</figure></div><div class="analysis-python">'
+                '<figure id="fig:x">b</figure></div>'
+                '<p>See <span class="analysis-matlab" id="s:m">m</span>'
+                '<span class="analysis-python" id="s:m">p</span></p>')
+        out = V.for_reader(html, BOOK, CH)
+        self.assertEqual(out.count('data-variant-id="fig:x"'), 1)
+        self.assertEqual(out.count(' id="fig:x"'), 1)
+        self.assertLess(out.index('data-variant-id="fig:x"'),
+                        out.index('class="analysis-python"'))
+        self.assertIn('class="analysis-matlab" data-variant-id="s:m"', out)
+        self.assertIn('class="analysis-python" id="s:m"', out)
+        self.assertNotIn(' id="s:m">m', out)
+
+    def test_nested_div_in_block_and_data_id_untouched(self):
+        html = ('<div class="analysis-matlab"><div><p id="a">x</p></div>'
+                '<p data-id="k" id="b">y</p></div><p id="c">z</p>')
+        out = V.for_reader(html, BOOK, CH)
+        self.assertIn('data-variant-id="a"', out)
+        self.assertIn('data-variant-id="b"', out)
+        self.assertIn('data-id="k"', out)
+        self.assertIn('<p id="c">', out)
+
+    def test_selected_option_untouched(self):
+        html = '<div class="analysis-python"><p id="a">x</p></div>'
+        self.assertEqual(V.for_reader(html, BOOK, CH), html)
+
+    def test_for_reader_unbalanced_returns_unchanged(self):
+        html = '<div class="analysis-matlab"><div><p id="a">x</p></div>'
+        self.assertEqual(V.for_reader(html, BOOK, CH), html)

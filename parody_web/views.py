@@ -21,7 +21,7 @@ from django.utils.safestring import mark_safe
 
 from django.utils import timezone
 
-from . import answerkey, editable_tables, staffonly
+from . import answerkey, editable_tables, staffonly, variants
 from .access import get_policy
 
 # The reader's own data leaves here in a documented shape, and something on the
@@ -430,6 +430,9 @@ def chapter_detail(request, chapter_slug):
     if leadin is not None:
         html, answers = answerkey.for_reader(request, leadin)
         leadin_html = staffonly.for_reader(request, html)
+        if book.variants:
+            leadin_html = variants.for_reader(
+                leadin_html, book, variants.reader_choices(request, book))
     response = render(request, "parody_web/chapter.html", {
         "book": book, "editions": editions,
         "chapter": chapter, "leadin": leadin, "contents": contents,
@@ -446,7 +449,9 @@ def chapter_detail(request, chapter_slug):
         # is read HERE rather than at /<ch>/lead-in/ — so this is the only page
         # its PDF can be offered on.
         **_print_context(request, book, leadin),
+        **_variant_context(request, book, leadin),
     })
+    variants.finish(request, response, book)
     return _no_store_if_answers(response, answers)
 
 
@@ -490,7 +495,7 @@ def section_detail(request, chapter_slug, section_slug):
         # they saved. Identical to section.html for every other book. For
         # staff showing the answers, it is the key's html instead.
         "section_html": editable_tables.materialise(
-            staffonly.for_reader(request, html),
+            _for_variants(request, book, staffonly.for_reader(request, html)),
             request=request, book=book, section=section,
             export_url=lambda tid: _table_url(book, chapter_slug, section_slug, tid),
             all_tables_url=_tables_url(book)),
@@ -513,8 +518,26 @@ def section_detail(request, chapter_slug, section_slug):
         "canonical_url": request.build_absolute_uri(request.path),
         **_answers_context(request, answers),
         **_print_context(request, book, section),
+        **_variant_context(request, book, section),
     })
+    variants.finish(request, response, book)
     return _no_store_if_answers(response, answers)
+
+
+def _for_variants(request, book, html):
+    """`html` with the ids of the options the reader is not looking at moved
+    aside (variants.for_reader); untouched for a book without variants."""
+    if not book.variants:
+        return html
+    return variants.for_reader(html, book, variants.reader_choices(request, book))
+
+
+def _variant_context(request, book, section):
+    """The variant switch and CSS for a page; nothing for a book without them."""
+    if not book.variants:
+        return {}
+    return variants.page_context(
+        request, book, (section.variants if section is not None else []))
 
 
 def _answers_context(request, answers):
@@ -1072,9 +1095,12 @@ def solution_detail(request, chapter_slug, section_slug, exercise_id):
         ctx = dict(base)
         ctx.update(policy.solution_denied_context(request, section, exercise_id))
         return render(request, "parody_web/solution_denied.html", ctx, status=403)
-    return render(request, "parody_web/solution.html",
-                  dict(base, solution_html=staffonly.for_reader(
-                      request, entry.get("content") or "")))
+    response = render(request, "parody_web/solution.html",
+                      dict(base, solution_html=_for_variants(
+                          request, book, staffonly.for_reader(
+                              request, entry.get("content") or "")),
+                           **_variant_context(request, book, section)))
+    return variants.finish(request, response, book)
 
 
 def systems(request, version):

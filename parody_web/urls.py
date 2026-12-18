@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import variants, views
 
 app_name = "parody_web"
 
@@ -14,6 +14,8 @@ urlpatterns = [
     # variant. No ?ed= serves the default (latest) edition. This keeps the short
     # codes printed in the book (and the QR codes that point at them) resolving
     # to steady URLs regardless of which edition is current.
+    # The reader's variant choice (analysis language ...), saved by POST.
+    path("variant/", variants.set_variant, name="set_variant"),
     path("go/", views.go_code, name="go"),
     # /systems/<version>/ — the per-edition specific-parts catalog. "systems" is
     # a reserved first segment (like "errata"/"go"); listed before the bare
