@@ -70,3 +70,33 @@ class VariantsImportTests(TestCase):
         self.assertEqual(html.count("Listing 1.1:"), 2, html)
         self.assertIn("Listing 1.2", html)
         self.assertNotIn("Listing 1.3", html)
+
+
+def _numbered(html, anchors=()):
+    from parody_web.numbering import number_artifact
+    data = artifact()
+    sec = data["chapters"][0]["sections"][0]
+    sec["html"] = html
+    sec["anchors"] = list(anchors)
+    number_artifact(data)
+    return sec["html"]
+
+
+def _both(block):
+    return (f'<div class="analysis-matlab">{block}</div>'
+            f'<div class="analysis-python">{block}</div>')
+
+
+class VariantFloatNumberingTests(TestCase):
+    def test_table_in_both_options_numbered_in_both(self):
+        block = ('<table id="tbl:t"><caption>T</caption>'
+                 '<tr><td>1</td></tr></table>')
+        html = _numbered(_both(block), [{"type": "table", "id": "tbl:t"}])
+        self.assertEqual(html.count("Table 1.1:"), 2, html)
+        self.assertNotIn("Table 1.2", html)
+
+    def test_algorithm_in_both_options_numbered_once(self):
+        block = '<figure id="al:x"><svg></svg><figcaption>X</figcaption></figure>'
+        html = _numbered(_both(block))
+        self.assertEqual(html.count("Algorithm 1.1"), 2, html)
+        self.assertNotIn("Algorithm 1.2", html)

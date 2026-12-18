@@ -873,7 +873,7 @@ def _label_example_box(html, eid, label):
         r'(?:\s*<section\b[^>]*>\s*<h3\b[^>]*>(?P<title>.*?)</h3>\s*</section>)?',
         re.S)
 
-    return pat.sub(_example_label(label), html, count=1)
+    return pat.sub(_example_label(label), html)
 
 
 def _example_label(label):
@@ -1323,12 +1323,12 @@ def _inject_table_numbers(html, tc):
         label = '<span class="fignum">Table ' + num + ':</span> '
         new = re.sub(
             r'(<table\b[^>]*\bid="' + re.escape(tid)
-            + r'"[^>]*>\s*<caption[^>]*>)', r'\1' + label, html, count=1)
+            + r'"[^>]*>\s*<caption[^>]*>)', r'\1' + label, html)
         if new == html:
             new = re.sub(
                 r'(<figure\b[^>]*\bid="' + re.escape(tid)
                 + r'"[^>]*>.*?<figcaption[^>]*>)', r'\1' + label,
-                html, count=1, flags=re.S)
+                html, flags=re.S)
         html = new
     return html
 
@@ -2014,7 +2014,7 @@ def number_artifact(data, references=None, edition_query="",
                         r'(<table\b[^>]*\bid="' + re.escape(sid)
                         + r'"[^>]*>\s*<caption[^>]*>)',
                         r'\1<span class="subfignum">(' + letter + ')</span> ',
-                        html, count=1)
+                        html)
 
             # subfigure floats: inject the shared "Figure C.n:" into the main
             # caption and "(a)" … into each panel (done here, not via _FIG_RE,
