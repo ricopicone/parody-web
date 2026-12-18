@@ -57,12 +57,23 @@ def get_store():
 
 # A name that may appear in an attribute name or a CSS selector. Book data is
 # trusted, not vetted: the chrome skips anything else rather than escape it.
-_SAFE_NAME = re.compile(r"[A-Za-z0-9_-]+\Z")
+_SAFE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
 
 
 def _declared(book):
+    """The book's dimensions whose names are safe in html, css and a class."""
     value = getattr(book, "variants", None)
-    return value if isinstance(value, dict) else {}
+    if not isinstance(value, dict):
+        return {}
+    out = {}
+    for name, spec in value.items():
+        options = spec.get("options") if isinstance(spec, dict) else None
+        if (isinstance(name, str) and _SAFE_NAME.match(name)
+                and isinstance(options, dict)
+                and all(isinstance(k, str) and _SAFE_NAME.match(k)
+                        for k in options)):
+            out[name] = spec
+    return out
 
 
 def _options(book, dimension):
@@ -246,9 +257,7 @@ def page_context(request, book, sections_variants):
     from .views import _ed_query
 
     declared = _declared(book)
-    choices = {d: o for d, o in reader_choices(request, book).items()
-               if _SAFE_NAME.match(d)
-               and all(_SAFE_NAME.match(k) for k in _options(book, d))}
+    choices = reader_choices(request, book)
     used = [d for d in dict.fromkeys(sections_variants or []) if d in choices]
     switches = [{
         "name": d,

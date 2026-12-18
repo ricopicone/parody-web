@@ -54,3 +54,16 @@ test('switching back restores it, and twice is the same as once', () => {
   assert.equal(p.children[0].attrs['data-variant-id'], 'fig');
   assert.equal(p.children[0].attrs.id, undefined);
 });
+
+test('an id inside a hidden option of ANOTHER dimension stays aside', () => {
+  // python copy shown for analysis, but nested in a hidden "tight" box
+  const inner = el([], { 'data-variant-id': 'fig' });
+  const p = el(['analysis-python'], {}, [inner]);
+  const loose = el(['density-loose'], {}, [p]);
+  const root = el([], {}, [loose]);
+  swapIds(root, 'analysis', ['matlab', 'python'], 'python', ['density-loose']);
+  assert.equal(inner.attrs.id, undefined, 'still moved aside');
+  assert.equal(inner.attrs['data-variant-id'], 'fig');
+  swapIds(root, 'analysis', ['matlab', 'python'], 'python', []);
+  assert.equal(inner.attrs.id, 'fig', 'restored when its box is shown');
+});

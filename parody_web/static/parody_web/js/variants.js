@@ -10,8 +10,9 @@
   var COOKIE_PREFIX = 'parody_variant_';
   var MAX_AGE = 365 * 24 * 3600;
 
-  function swapIds(root, dimension, options, chosen) {
-    var hidden = [];
+  function swapIds(root, dimension, options, chosen, otherHidden) {
+    // class selectors of every unselected option, other dimensions included
+    var hidden = (otherHidden || []).map(function (c) { return '.' + c; });
     options.forEach(function (option) {
       var cls = '.' + dimension + '-' + option;
       if (option === chosen) return;
@@ -60,11 +61,22 @@
       Array.prototype.forEach.call(sw.querySelectorAll('a[data-option]'), function (a) {
         var key = a.getAttribute('data-option');
         if (options.indexOf(key) < 0) options.push(key);
-        a.setAttribute('aria-pressed', key === option ? 'true' : 'false');
+        if (key === option) a.setAttribute('aria-current', 'true');
+        else a.removeAttribute('aria-current');
       });
     });
     root.setAttribute('data-variant-' + dimension, option);
-    swapIds(document, dimension, options, option);
+    var others = [];
+    Array.prototype.forEach.call(
+      document.querySelectorAll('.variant-switch[data-dimension]'), function (sw) {
+        var d = sw.getAttribute('data-dimension');
+        if (d === dimension) return;
+        Array.prototype.forEach.call(sw.querySelectorAll('a[data-option]'), function (a) {
+          var c = d + '-' + a.getAttribute('data-option');
+          if (!a.hasAttribute('aria-current') && others.indexOf(c) < 0) others.push(c);
+        });
+      });
+    swapIds(document, dimension, options, option, others);
     document.cookie = COOKIE_PREFIX + dimension + '=' + encodeURIComponent(option) +
       '; path=/; max-age=' + MAX_AGE + '; SameSite=Lax' +
       (location.protocol === 'https:' ? '; Secure' : '');

@@ -428,10 +428,10 @@ form.codebox input { color: var(--ink); background: var(--paper); }
     text-decoration: none; line-height: 1.3; }
 .variant-switch-options a + a { border-left: 1px solid var(--rule); }
 .variant-switch-options a:hover { color: var(--ink); }
-.variant-switch-options a[aria-pressed="true"] { background: var(--accent);
+.variant-switch-options a[aria-current="true"] { background: var(--accent);
     color: var(--paper); }
 .variant-switch-options a:focus-visible { outline: 2px solid var(--accent);
     outline-offset: -2px; position: relative; }
-.variant-switch-options a[aria-pressed="true"]:focus-visible {
+.variant-switch-options a[aria-current="true"]:focus-visible {
     outline-color: var(--ink); }
 @media print { .variant-switch { display: none; } }

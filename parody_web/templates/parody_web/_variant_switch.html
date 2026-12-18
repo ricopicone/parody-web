@@ -6,6 +6,6 @@ from the book's declaration are rendered here.
 {% endcomment %}
 {% for switch in variant_switches %}<div class="variant-switch" role="group" aria-label="{{ switch.label }}" data-dimension="{{ switch.name }}"{% if variant_save_url %} data-save-url="{{ variant_save_url }}"{% endif %}>
   <span class="variant-switch-label">{{ switch.label }}</span>
-  <span class="variant-switch-options">{% for option in switch.options %}<a href="?{{ variant_ed_param }}{{ switch.name }}={{ option.key }}" data-option="{{ option.key }}" aria-pressed="{% if option.selected %}true{% else %}false{% endif %}">{{ option.label }}</a>{% endfor %}</span>
+  <span class="variant-switch-options">{% for option in switch.options %}<a href="?{{ variant_ed_param }}{{ switch.name }}={{ option.key }}" data-option="{{ option.key }}" {% if option.selected %}aria-current="true"{% endif %}>{{ option.label }}</a>{% endfor %}</span>
 </div>
 {% endfor %}

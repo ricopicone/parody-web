@@ -495,9 +495,9 @@ class SwitchTests(TestCase):
         self.assertIn('aria-label="Analysis"', body)
         self.assertIn('data-dimension="analysis"', body)
         self.assertRegex(body, r'<a [^>]*href="\?analysis=python"[^>]*'
-                               r'aria-pressed="true"')
-        self.assertRegex(body, r'<a [^>]*href="\?analysis=matlab"[^>]*'
-                               r'aria-pressed="false"')
+                               r'aria-current="true"')
+        self.assertNotRegex(body, r'<a [^>]*href="\?analysis=matlab"[^>]*'
+                                  r'aria-current')
         self.assertIn('html[data-variant-analysis="python"] '
                       '.analysis-matlab{display:none!important}', body)
         self.assertIn("parody_web/js/variants.js", body)
@@ -556,3 +556,28 @@ class NoVariantsPageTests(TestCase):
             self.assertNotIn("variant-switch", body)
             self.assertNotIn("variants.js", body)
             self.assertNotIn("display:none!important", body)
+
+
+class UnsafeDimensionTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        data = artifact()
+        data["variants"] = {"bad name": {
+            "label": "Bad", "options": {"a": "A", "b": "B"}, "default": "a"}}
+        data["chapters"][0]["sections"][0]["variants"] = ["bad name"]
+        data["chapters"][0]["sections"][0]["html"] = (
+            '<div class="bad name-b"><p id="x">x</p></div>')
+        import_artifact(data)
+
+    def test_no_switch_no_css_no_renaming(self):
+        r = Client().get(URL)
+        body = r.content.decode()
+        self.assertNotIn("variant-switch", body)
+        self.assertNotIn("data-variant-", body)
+        self.assertNotIn("display:none!important", body)
+        self.assertEqual(r.context["variant_choices"], {})
+        self.assertEqual(V._declared(r.context["book"]), {})
+
+    def test_leading_digit_is_unsafe(self):
+        book = Book(variants={"1d": {"options": {"a": "A"}}})
+        self.assertEqual(V._declared(book), {})
