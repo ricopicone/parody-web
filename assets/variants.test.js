@@ -1,0 +1,56 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import '../parody_web/static/parody_web/js/variants.js';
+
+const { swapIds } = globalThis.parodyVariants;
+
+// A tiny tree with just the DOM surface swapIds uses.
+function el(classes, attrs = {}, children = []) {
+  const node = {
+    classes, attrs: { ...attrs }, children, parent: null,
+    hasAttribute(n) { return n in this.attrs; },
+    getAttribute(n) { return this.attrs[n]; },
+    setAttribute(n, v) { this.attrs[n] = v; },
+    removeAttribute(n) { delete this.attrs[n]; },
+    all() { return this.children.flatMap((c) => [c, ...c.all()]); },
+    matches(sel) {
+      if (sel === '[id]') return 'id' in this.attrs;
+      if (sel === '[data-variant-id]') return 'data-variant-id' in this.attrs;
+      return sel.startsWith('.') && this.classes.includes(sel.slice(1));
+    },
+    querySelectorAll(sel) { return this.all().filter((n) => n.matches(sel)); },
+    closest(sel) {
+      for (let n = this; n; n = n.parent) if (n.matches(sel)) return n;
+      return null;
+    },
+  };
+  children.forEach((c) => { c.parent = node; });
+  return node;
+}
+
+function page() {
+  const m = el(['analysis-matlab'], {}, [el([], { id: 'fig' })]);
+  const p = el(['analysis-python'], {}, [el([], { 'data-variant-id': 'fig' })]);
+  const free = el([], { id: 'other' });
+  return { m, p, free, root: el([], {}, [m, p, free]) };
+}
+
+test('switching moves the id to the newly shown copy', () => {
+  const { m, p, free, root } = page();
+  swapIds(root, 'analysis', ['matlab', 'python'], 'python');
+  assert.equal(m.children[0].attrs.id, undefined);
+  assert.equal(m.children[0].attrs['data-variant-id'], 'fig');
+  assert.equal(p.children[0].attrs.id, 'fig');
+  assert.equal(p.children[0].attrs['data-variant-id'], undefined);
+  assert.equal(free.attrs.id, 'other', 'ids outside any option stay');
+});
+
+test('switching back restores it, and twice is the same as once', () => {
+  const { m, p, root } = page();
+  swapIds(root, 'analysis', ['matlab', 'python'], 'python');
+  swapIds(root, 'analysis', ['matlab', 'python'], 'python');
+  swapIds(root, 'analysis', ['matlab', 'python'], 'matlab');
+  assert.equal(m.children[0].attrs.id, 'fig');
+  assert.equal(p.children[0].attrs['data-variant-id'], 'fig');
+  assert.equal(p.children[0].attrs.id, undefined);
+});

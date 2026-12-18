@@ -23,7 +23,7 @@ alone — no script at all.
       </svg>
     </a>
     <div class="util-rail-card">
-      <p class="util-rail-cap">Print version</p>
+      <p class="util-rail-cap">Print version{% if print_variant_labels %} ({{ print_variant_labels|join:", " }}){% endif %}</p>
       <a href="{{ section_pdf_view_url }}">Read as PDF</a>
       {% include "parody_web/_section_download.html" %}
       {% include "parody_web/_book_download.html" %}

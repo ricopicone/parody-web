@@ -107,7 +107,7 @@ class VariantFloatNumberingTests(TestCase):
 
 from django.contrib.auth import get_user_model  # noqa: E402
 from django.core.exceptions import ImproperlyConfigured  # noqa: E402
-from django.test import Client, override_settings  # noqa: E402
+from django.test import Client, RequestFactory, override_settings  # noqa: E402
 
 from parody_web import variants as V  # noqa: E402
 
@@ -467,3 +467,84 @@ class ScannerSpeedTests(TestCase):
             out = V.for_reader(html, BOOK, CH)
             self.assertLess(time.perf_counter() - start, 1, junk)
             self.assertIn('data-variant-id="a"', out)
+
+
+# --- the switch (page chrome) -------------------------------------------
+
+class SwitchTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        data = artifact()
+        data["chapters"][0]["sections"].insert(0, {
+            "title": "Lead-in", "slug": "lead-in", "hash": "li",
+            "html": BOTH, "variants": ["analysis"]})
+        import_artifact(data)
+
+    def test_switch_on_section_with_variants(self):
+        body = Client().get(URL + "?analysis=python").content.decode()
+        self.assertIn('<html lang="en" data-variant-analysis="python">', body)
+        self.assertIn('class="variant-switch"', body)
+        self.assertIn('aria-label="Analysis"', body)
+        self.assertIn('data-dimension="analysis"', body)
+        self.assertRegex(body, r'<a [^>]*href="\?analysis=python"[^>]*'
+                               r'aria-pressed="true"')
+        self.assertRegex(body, r'<a [^>]*href="\?analysis=matlab"[^>]*'
+                               r'aria-pressed="false"')
+        self.assertIn('html[data-variant-analysis="python"] '
+                      '.analysis-matlab{display:none!important}', body)
+        self.assertIn("parody_web/js/variants.js", body)
+
+    def test_default_choice_is_matlab(self):
+        body = Client().get(URL).content.decode()
+        self.assertIn('data-variant-analysis="matlab"', body)
+
+    def test_no_switch_on_section_that_does_not_use_it(self):
+        body = Client().get("/one/beta/").content.decode()
+        self.assertNotIn("variant-switch", body)
+        self.assertNotIn("variants.js", body)
+
+    def test_save_url_only_for_signed_in(self):
+        anon = Client().get(URL).content.decode()
+        self.assertNotIn('data-save-url="/', anon)
+        user = get_user_model().objects.create_user("sam", password="x")
+        c = Client()
+        c.force_login(user)
+        body = c.get(URL).content.decode()
+        self.assertIn('data-save-url="/variant/"', body)
+
+    def test_rail_caption_names_print_option(self):
+        from django.template.loader import render_to_string
+        ctx = {"section_pdf_url": "/p.pdf", "section_pdf_view_url": "/p/",
+               "print_variant_labels": ["MATLAB"], "translations": []}
+        html = render_to_string("parody_web/_section_rail.html", ctx)
+        self.assertIn("Print version (MATLAB)", html)
+        ctx["print_variant_labels"] = []
+        html = render_to_string("parody_web/_section_rail.html", ctx)
+        self.assertIn("Print version<", html)
+        self.assertNotIn("(", html.split("util-rail-cap")[1].split("</p>")[0])
+
+    def test_lead_in_with_variants_gets_switch(self):
+        body = Client().get("/one/").content.decode()
+        self.assertIn('class="variant-switch"', body)
+        self.assertIn('data-variant-analysis="matlab"', body)
+
+    def test_unsafe_names_never_reach_the_css(self):
+        book = Book(variants={"an alysis\"><script>": {
+            "label": "<b>x</b>", "options": {"a</style>": "A", "b": "B"}}})
+        ctx = V.page_context(RequestFactory().get("/"), book, [])
+        self.assertNotIn("<", ctx["variant_css"])
+        self.assertNotIn('"><', ctx["variant_css"])
+
+
+class NoVariantsPageTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        import_artifact(artifact(with_variants=False))
+
+    def test_no_switch_without_variants(self):
+        for url in (URL, "/one/"):
+            body = Client().get(url).content.decode()
+            self.assertNotIn("data-variant-", body)
+            self.assertNotIn("variant-switch", body)
+            self.assertNotIn("variants.js", body)
+            self.assertNotIn("display:none!important", body)

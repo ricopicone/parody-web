@@ -1,0 +1,99 @@
+/* Reader-selectable variants (see parody_web/variants.py).
+
+   The page carries every option; CSS keyed on <html data-variant-X="opt">
+   hides the others. A click on a switch link changes that attribute in place,
+   moves ids between the shown and hidden copies (a figure exists in each, and
+   only the shown one may hold the anchor), remembers the choice in a cookie
+   and, for a signed-in reader, tells the server. No reload, no scroll. */
+(function () {
+  'use strict';
+  var COOKIE_PREFIX = 'parody_variant_';
+  var MAX_AGE = 365 * 24 * 3600;
+
+  function swapIds(root, dimension, options, chosen) {
+    var hidden = [];
+    options.forEach(function (option) {
+      var cls = '.' + dimension + '-' + option;
+      if (option === chosen) return;
+      hidden.push(cls);
+      Array.prototype.forEach.call(root.querySelectorAll(cls), function (box) {
+        var nodes = [box].concat(Array.prototype.slice.call(
+          box.querySelectorAll('[id]')));
+        nodes.forEach(function (el) {
+          if (el.hasAttribute('id')) {
+            el.setAttribute('data-variant-id', el.getAttribute('id'));
+            el.removeAttribute('id');
+          }
+        });
+      });
+    });
+    var shown = '.' + dimension + '-' + chosen;
+    Array.prototype.forEach.call(root.querySelectorAll(shown), function (box) {
+      var nodes = [box].concat(Array.prototype.slice.call(
+        box.querySelectorAll('[data-variant-id]')));
+      nodes.forEach(function (el) {
+        if (!el.hasAttribute('data-variant-id')) return;
+        // still inside a hidden option of some dimension: keep it moved aside
+        if (hidden.some(function (cls) { return el.closest(cls); })) return;
+        el.setAttribute('id', el.getAttribute('data-variant-id'));
+        el.removeAttribute('data-variant-id');
+      });
+    });
+  }
+
+  function readCookie(name) {
+    var parts = (typeof document !== 'undefined' ? document.cookie : '')
+      .split(';');
+    for (var i = 0; i < parts.length; i++) {
+      var kv = parts[i].trim();
+      if (kv.indexOf(name + '=') === 0) return decodeURIComponent(kv.slice(name.length + 1));
+    }
+    return '';
+  }
+
+  function choose(dimension, option) {
+    var root = document.documentElement;
+    var switches = document.querySelectorAll(
+      '.variant-switch[data-dimension="' + dimension + '"]');
+    var options = [];
+    Array.prototype.forEach.call(switches, function (sw) {
+      Array.prototype.forEach.call(sw.querySelectorAll('a[data-option]'), function (a) {
+        var key = a.getAttribute('data-option');
+        if (options.indexOf(key) < 0) options.push(key);
+        a.setAttribute('aria-pressed', key === option ? 'true' : 'false');
+      });
+    });
+    root.setAttribute('data-variant-' + dimension, option);
+    swapIds(document, dimension, options, option);
+    document.cookie = COOKIE_PREFIX + dimension + '=' + encodeURIComponent(option) +
+      '; path=/; max-age=' + MAX_AGE + '; SameSite=Lax' +
+      (location.protocol === 'https:' ? '; Secure' : '');
+    var url = switches.length && switches[0].getAttribute('data-save-url');
+    if (url) {
+      var body = new URLSearchParams();
+      body.set('dimension', dimension);
+      body.set('option', option);
+      try {
+        fetch(url, {
+          method: 'POST', body: body, credentials: 'same-origin',
+          headers: { 'X-CSRFToken': readCookie('csrftoken') }
+        }).catch(function () {});
+      } catch (e) { /* the cookie already holds the choice */ }
+    }
+  }
+
+  var api = { swapIds: swapIds };
+  if (typeof globalThis !== 'undefined') globalThis.parodyVariants = api;
+
+  if (typeof document === 'undefined') return;
+  document.addEventListener('click', function (event) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey ||
+        event.ctrlKey || event.shiftKey || event.altKey) return;
+    var link = event.target.closest && event.target.closest(
+      '.variant-switch a[data-option]');
+    if (!link) return;
+    var sw = link.closest('.variant-switch');
+    event.preventDefault();
+    choose(sw.getAttribute('data-dimension'), link.getAttribute('data-option'));
+  });
+})();

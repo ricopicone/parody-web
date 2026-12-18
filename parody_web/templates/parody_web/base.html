@@ -1,5 +1,5 @@
 {% load parody_web %}<!DOCTYPE html>
-<html lang="en">
+<html lang="en"{% for dimension, option in variant_choices.items %} data-variant-{{ dimension }}="{{ option }}"{% endfor %}>
 <head>
 <meta charset="utf-8">
 <script>
@@ -25,7 +25,9 @@
 {# play controls for GIF figures; does nothing on a page without one #}
 <script type="module" src="{% static 'parody_web/js/gifplayer.js' %}"></script>
 <style>{% theme_css %}</style>
-<script>
+{% if variant_css %}<style>{{ variant_css|safe }}</style>
+{% endif %}{% if variant_switches %}<script src="{% static 'parody_web/js/variants.js' %}" defer></script>
+{% endif %}<script>
 /* Common math packages used by the LaTeX source (bm/boldsymbol, mathtools,
    cancel, color, upgreek) + the custom RTC-book macros, so the book's math
    renders on the web. Set before MathJax loads. */

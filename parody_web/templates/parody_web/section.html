@@ -23,7 +23,7 @@ the page reads "Voltage dividers" while the contents beside it read
 {% endcomment %}
 {% if not title_in_html %}<h1>{% if section.number %}<span class="secnum">{{ section.number }}</span> {% endif %}{{ section.title|code_spans }}</h1>{% endif %}
 
-{% include "parody_web/_section_toolbar.html" %}
+{% include "parody_web/_section_toolbar.html" %}{% if variant_switches %}{% include "parody_web/_variant_switch.html" %}{% endif %}
 {% include "parody_web/_section_rail.html" %}
 
 {% if preview %}
