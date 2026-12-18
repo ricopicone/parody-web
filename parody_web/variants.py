@@ -165,11 +165,15 @@ def finish(request, response, book):
 # --- markup -------------------------------------------------------------
 
 # A tag body, quote-aware: a ">" inside an attribute value does not end it.
-_BODY = r"""(?:[^>"']|"[^"]*"|'[^']*')*"""
+# A "<" never occurs inside a tag or a value (serializers write &lt;), so every
+# piece stops at the next "<": an unterminated tag costs its own length, not the
+# rest of the document, and a scan over many of them stays linear.
+_PIECE = r"""(?:[^>"'<]|"[^"<]*"|'[^'<]*')"""
+_BODY = _PIECE + "*"
 _TAG = re.compile(rf"<(/?)(div|span)\b{_BODY}>", re.I)
 _OPENING = re.compile(
-    rf"""<(div|span)\b(?:[^>"']|"[^"]*"|'[^']*')*?(?<![-\w:])class\s*=\s*"""
-    rf"""(?:"([^"]*)"|'([^']*)')(?:[^>"']|"[^"]*"|'[^']*')*>""", re.I)
+    rf"""<(div|span)\b{_PIECE}*?(?<![-\w:])class\s*=\s*"""
+    rf"""(?:"([^"<]*)"|'([^'<]*)'){_BODY}>""", re.I)
 _ANY_TAG = re.compile(rf"<[A-Za-z]{_BODY}>")
 # one attribute: name, then an optional quoted/bare value
 _ATTR = re.compile(r"""([^\s"'=<>/]+)(\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]*))?""")
@@ -233,9 +237,9 @@ def for_reader(html, book, choices):
 # --- page context -------------------------------------------------------
 
 def page_context(request, book, sections_variants):
+    """What the chrome needs: the choice, the switch, the hiding CSS."""
     from .views import _ed_query
 
-    """What the chrome needs: the choice, the switch, the hiding CSS."""
     declared = _declared(book)
     choices = reader_choices(request, book)
     used = [d for d in dict.fromkeys(sections_variants or []) if d in choices]

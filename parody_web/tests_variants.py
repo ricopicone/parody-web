@@ -455,3 +455,15 @@ class ScannerHardeningTests(TestCase):
         self.assertIn('title="x id=\'q\' y"', out)
         self.assertIn('data-variant-id="z"', out)
         self.assertIn('data-variant-id="w"', out)
+
+
+class ScannerSpeedTests(TestCase):
+    def test_unterminated_tags_are_linear(self):
+        import time
+        for junk in ('<div x="1" ', '<div a="b ', "<div a='b ", '<span '):
+            html = ('<div class="analysis-matlab"><p id="a">x</p></div>'
+                    + junk * 8000)
+            start = time.perf_counter()
+            out = V.for_reader(html, BOOK, CH)
+            self.assertLess(time.perf_counter() - start, 1, junk)
+            self.assertIn('data-variant-id="a"', out)
