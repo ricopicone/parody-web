@@ -103,8 +103,15 @@ def _store_set(request, dimension, option):
 
 
 def reader_choices(request, book):
-    """{dimension: option} for this reader, every value one the book declares."""
-    choices = {}
+    """{dimension: option} for this reader, every value one the book declares.
+
+    Worked out once per request: the view's html and the page's switch must
+    agree, and the host's store is asked at most once a dimension.
+    """
+    cached = getattr(request, "_parody_variant_choices", None)
+    if cached is not None and cached[0] == book.pk:
+        return cached[1]
+    choices, from_store = {}, set()
     for dimension in _declared(book):
         if not _options(book, dimension):
             continue
@@ -115,14 +122,21 @@ def reader_choices(request, book):
         choice = next((c for c in candidates if _valid(book, dimension, c)), None)
         if choice is None:
             stored = _store_get(request, dimension)
-            choice = stored if _valid(book, dimension, stored) else _default(book, dimension)
+            if _valid(book, dimension, stored):
+                choice = stored
+                from_store.add(dimension)
+            else:
+                choice = _default(book, dimension)
         choices[dimension] = choice
+    request._parody_variant_choices = (book.pk, choices)
+    request._parody_variant_from_store = from_store
     return choices
 
 
-def _set_cookie(response, dimension, option):
+def _set_cookie(response, dimension, option, secure=False):
     response.set_cookie(cookie_name(dimension), option, max_age=COOKIE_MAX_AGE,
-                        path="/", samesite="Lax")
+                        path="/", samesite="Lax",
+                        secure=secure)
 
 
 def remember_query(request, response, book):
@@ -130,7 +144,7 @@ def remember_query(request, response, book):
     for dimension in _declared(book):
         asked = request.GET.get(dimension)
         if _valid(book, dimension, asked):
-            _set_cookie(response, dimension, asked)
+            _set_cookie(response, dimension, asked, request.is_secure())
             _store_set(request, dimension, asked)
 
 
@@ -138,16 +152,37 @@ def finish(request, response, book):
     """What a view does last for a book with variants."""
     if _declared(book):
         remember_query(request, response, book)
+        # a choice that came from the account, for a browser with no cookie yet
+        choices = reader_choices(request, book)
+        for dimension in getattr(request, "_parody_variant_from_store", ()):
+            if dimension not in response.cookies:
+                _set_cookie(response, dimension, choices[dimension],
+                            request.is_secure())
         patch_vary_headers(response, ["Cookie"])
     return response
 
 
 # --- markup -------------------------------------------------------------
 
-_TAG = re.compile(r"<(/?)(div|span)\b[^>]*>", re.I)
-_OPENING = re.compile(r'<(div|span)\b[^>]*?\bclass\s*=\s*(?:"([^"]*)"|\'([^\']*)\')[^>]*>', re.I)
-_ANY_TAG = re.compile(r"<[^>]+>")
-_ID = re.compile(r'(?<![-\w:])id(\s*=\s*["\'])', re.I)
+# A tag body, quote-aware: a ">" inside an attribute value does not end it.
+_BODY = r"""(?:[^>"']|"[^"]*"|'[^']*')*"""
+_TAG = re.compile(rf"<(/?)(div|span)\b{_BODY}>", re.I)
+_OPENING = re.compile(
+    rf"""<(div|span)\b(?:[^>"']|"[^"]*"|'[^']*')*?(?<![-\w:])class\s*=\s*"""
+    rf"""(?:"([^"]*)"|'([^']*)')(?:[^>"']|"[^"]*"|'[^']*')*>""", re.I)
+_ANY_TAG = re.compile(rf"<[A-Za-z]{_BODY}>")
+# one attribute: name, then an optional quoted/bare value
+_ATTR = re.compile(r"""([^\s"'=<>/]+)(\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]*))?""")
+
+
+def _rename_id(tag):
+    """`tag` with its own id attribute renamed, and nothing else touched."""
+    head = re.match(r"<[A-Za-z][^\s/>]*", tag)
+    rest = tag[head.end():]
+    rest = _ATTR.sub(
+        lambda m: ("data-variant-id" + (m.group(2) or ""))
+        if m.group(1).lower() == "id" else m.group(0), rest)
+    return head.group(0) + rest
 
 
 def _unselected_classes(book, choices):
@@ -167,7 +202,7 @@ def for_reader(html, book, choices):
         return html
 
     def rename(chunk):
-        return _ANY_TAG.sub(lambda m: _ID.sub(r"data-variant-id\1", m.group(0)), chunk)
+        return _ANY_TAG.sub(lambda m: _rename_id(m.group(0)), chunk)
 
     out, pos = [], 0
     while True:
@@ -198,6 +233,8 @@ def for_reader(html, book, choices):
 # --- page context -------------------------------------------------------
 
 def page_context(request, book, sections_variants):
+    from .views import _ed_query
+
     """What the chrome needs: the choice, the switch, the hiding CSS."""
     declared = _declared(book)
     choices = reader_choices(request, book)
@@ -216,7 +253,7 @@ def page_context(request, book, sections_variants):
         "variant_choices": choices,
         "variant_switches": switches,
         "variant_css": css,
-        "variant_save_url": (reverse("parody_web:set_variant")
+        "variant_save_url": (reverse("parody_web:set_variant") + _ed_query(book)
                              if switches and _signed_in(request) else ""),
         "print_variant_labels": [
             _options(book, d)[_default(book, d)] for d in used],
@@ -234,6 +271,6 @@ def set_variant(request):
     if dimension not in _declared(book) or not _valid(book, dimension, option):
         return HttpResponseBadRequest("unknown dimension or option")
     response = HttpResponse(status=204)
-    _set_cookie(response, dimension, option)
+    _set_cookie(response, dimension, option, request.is_secure())
     _store_set(request, dimension, option)
     return response

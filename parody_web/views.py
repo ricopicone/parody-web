@@ -166,7 +166,7 @@ def visible_sections(chapter, request):
     return out
 
 
-_H2_ID_RE = re.compile(r'<h2\b[^>]*\bid="(?P<id>[^"]+)"[^>]*>(?P<text>.*?)</h2>', re.S)
+_H2_ID_RE = re.compile(r'<h2\b[^>]*?(?<![-\w:])id="(?P<id>[^"]+)"[^>]*>(?P<text>.*?)</h2>', re.S)
 
 
 def _chapter_nav(book, chapter, current=None, request=None):
@@ -429,10 +429,8 @@ def chapter_detail(request, chapter_slug):
     answers, leadin_html = None, ""
     if leadin is not None:
         html, answers = answerkey.for_reader(request, leadin)
-        leadin_html = staffonly.for_reader(request, html)
-        if book.variants:
-            leadin_html = variants.for_reader(
-                leadin_html, book, variants.reader_choices(request, book))
+        leadin_html = _for_variants(
+            request, book, leadin, staffonly.for_reader(request, html))
     response = render(request, "parody_web/chapter.html", {
         "book": book, "editions": editions,
         "chapter": chapter, "leadin": leadin, "contents": contents,
@@ -488,6 +486,8 @@ def section_detail(request, chapter_slug, section_slug):
     idx = next((i for i, s in enumerate(flat) if s.pk == section.pk), None)
     prev_s = flat[idx - 1] if idx else None
     next_s = flat[idx + 1] if idx is not None and idx + 1 < len(flat) else None
+    reader_html = _for_variants(
+        request, book, section, staffonly.for_reader(request, html))
     response = render(request, "parody_web/section.html", {
         "book": book, "editions": editions,
         "section": section, "chapter": section.chapter,
@@ -495,13 +495,14 @@ def section_detail(request, chapter_slug, section_slug):
         # they saved. Identical to section.html for every other book. For
         # staff showing the answers, it is the key's html instead.
         "section_html": editable_tables.materialise(
-            _for_variants(request, book, staffonly.for_reader(request, html)),
+            reader_html,
             request=request, book=book, section=section,
             export_url=lambda tid: _table_url(book, chapter_slug, section_slug, tid),
             all_tables_url=_tables_url(book)),
         "chapter_nav": _chapter_nav(book, section.chapter, current=section,
                                     request=request),
-        "page_anchors": [] if preview else _page_anchors(section.html),
+        "page_anchors": [] if preview else _page_anchors(
+            reader_html if section.variants else section.html),
         "prev": prev_s, "next": next_s,
         # The artifact html usually carries its own <h1>; only render the
         # template title when it doesn't (e.g. chapter "lead-in" intros). A
@@ -524,10 +525,10 @@ def section_detail(request, chapter_slug, section_slug):
     return _no_store_if_answers(response, answers)
 
 
-def _for_variants(request, book, html):
+def _for_variants(request, book, section, html):
     """`html` with the ids of the options the reader is not looking at moved
     aside (variants.for_reader); untouched for a book without variants."""
-    if not book.variants:
+    if not book.variants or not (section and section.variants):
         return html
     return variants.for_reader(html, book, variants.reader_choices(request, book))
 
@@ -1097,7 +1098,7 @@ def solution_detail(request, chapter_slug, section_slug, exercise_id):
         return render(request, "parody_web/solution_denied.html", ctx, status=403)
     response = render(request, "parody_web/solution.html",
                       dict(base, solution_html=_for_variants(
-                          request, book, staffonly.for_reader(
+                          request, book, section, staffonly.for_reader(
                               request, entry.get("content") or "")),
                            **_variant_context(request, book, section)))
     return variants.finish(request, response, book)

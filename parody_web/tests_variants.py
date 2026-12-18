@@ -47,7 +47,8 @@ def import_artifact(data):
         path = f.name
     call_command("import_artifact", path)
     Path(path).unlink()
-    return Book.objects.get(slug=data["slug"])
+    return Book.objects.get(
+        slug=data["slug"], edition_id=str(data.get("edition", {}).get("id", "")))
 
 
 class VariantsImportTests(TestCase):
@@ -115,9 +116,11 @@ class _Store:
     """A host's per-account store, recording what it is asked."""
     value = None
     sets = []
+    gets = 0
 
     @classmethod
     def get(cls, user, dimension):
+        cls.gets += 1
         return cls.value
 
     @classmethod
@@ -210,8 +213,42 @@ class ChoiceTests(TestCase):
             with self.assertRaises(ImproperlyConfigured):
                 V.get_store()
 
-    def test_vary_cookie(self):
-        self.assertIn("Cookie", Client().get(URL).headers["Vary"])
+    def test_finish_patches_vary_cookie(self):
+        from django.http import HttpResponse
+        from django.test import RequestFactory
+        response = V.finish(RequestFactory().get("/"), HttpResponse(), BOOK)
+        self.assertEqual(response.headers["Vary"], "Cookie")
+        plain = V.finish(RequestFactory().get("/"), HttpResponse(), Book())
+        self.assertNotIn("Vary", plain.headers)
+
+    def test_cookie_secure_follows_request(self):
+        c = Client()
+        self.assertFalse(c.get(URL + "?analysis=python")
+                         .cookies["parody_variant_analysis"]["secure"])
+        self.assertTrue(c.get(URL + "?analysis=python", secure=True)
+                        .cookies["parody_variant_analysis"]["secure"])
+
+    def test_store_read_once_and_cookie_set(self):
+        user = get_user_model().objects.create_user("eve", password="x")
+        _Store.value, _Store.gets = "python", 0
+        with override_settings(**USE_STORE):
+            c = Client()
+            c.force_login(user)
+            r = c.get(URL)
+        self.assertEqual(_Store.gets, 1)
+        self.assertEqual(self.choice(r), "python")
+        self.assertEqual(r.cookies["parody_variant_analysis"].value, "python")
+
+    def test_rail_lists_only_the_readers_option(self):
+        data = artifact()
+        data["chapters"][0]["sections"][0]["html"] = (
+            '<div class="analysis-matlab"><h2 id="h:m">Only MATLAB</h2></div>'
+            '<div class="analysis-python"><h2 id="h:p">Only Python</h2></div>')
+        import_artifact(data)
+        ids = lambda q: [a["id"] for a in
+                         Client().get(URL + q).context["page_anchors"]]
+        self.assertEqual(ids(""), ["h:m"])
+        self.assertEqual(ids("?analysis=python"), ["h:p"])
 
     def test_page_context(self):
         ctx = Client().get(URL).context
@@ -246,6 +283,30 @@ class ChoiceTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertNotIn("parody_variant_analysis", r.cookies)
         self.assertNotIn("variant_choices", r.context)
+
+
+class EditionTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        plain = artifact(with_variants=False)
+        plain["edition"] = {"id": "a", "title": "A", "default": True}
+        import_artifact(plain)
+        data = artifact()
+        data["edition"] = {"id": "b", "title": "B"}
+        import_artifact(data)
+
+    def test_save_url_carries_the_edition(self):
+        user = get_user_model().objects.create_user("fay", password="x")
+        c = Client()
+        c.force_login(user)
+        r = c.get(URL + "?ed=b")
+        self.assertTrue(r.context["variant_save_url"].endswith("/variant/?ed=b"))
+
+    def test_set_variant_validates_against_that_edition(self):
+        c = Client()
+        post = {"dimension": "analysis", "option": "python"}
+        self.assertEqual(c.post("/variant/", post).status_code, 400)
+        self.assertEqual(c.post("/variant/?ed=b", post).status_code, 204)
 
 
 class SetVariantTests(TestCase):
@@ -367,3 +428,30 @@ class VariantEveryCopyTests(TestCase):
         html = _numbered(_both(block), [{"type": "exercise", "id": "ex:a"}])
         self.assertEqual(html.count("Problem 1.1"), 2, html)
         self.assertEqual(html.count('class="problem-label"'), 2, html)
+
+
+class ScannerHardeningTests(TestCase):
+    def test_gt_inside_attribute_value(self):
+        html = ('<div class="analysis-matlab"><figure data-caption="a > b" '
+                'id="fig:x">f</figure></div>')
+        out = V.for_reader(html, BOOK, CH)
+        self.assertIn('data-variant-id="fig:x"', out)
+        self.assertNotIn(' id="fig:x"', out)
+
+    def test_gt_inside_opening_tag_of_the_block(self):
+        html = ('<div title="a > b" class="analysis-matlab"><p id="a">x</p>'
+                '</div>')
+        self.assertIn('data-variant-id="a"', V.for_reader(html, BOOK, CH))
+
+    def test_data_class_is_not_class(self):
+        html = '<div data-class="analysis-matlab"><p id="a">x</p></div>'
+        self.assertEqual(V.for_reader(html, BOOK, CH), html)
+
+    def test_id_text_inside_another_attribute_value(self):
+        html = ('<div class="analysis-matlab"><a title=\'see id="q" here\' '
+                'id="z">a</a><a title="x id=\'q\' y" id="w">b</a></div>')
+        out = V.for_reader(html, BOOK, CH)
+        self.assertIn('title=\'see id="q" here\'', out)
+        self.assertIn('title="x id=\'q\' y"', out)
+        self.assertIn('data-variant-id="z"', out)
+        self.assertIn('data-variant-id="w"', out)

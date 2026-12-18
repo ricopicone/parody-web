@@ -9,13 +9,13 @@ urlpatterns = [
     path("sitemap.xml", views.sitemap_xml, name="sitemap"),
     path("robots.txt", views.robots_txt, name="robots"),
     path("errata/", views.errata, name="errata"),
+    # The reader's variant choice (analysis language ...), saved by POST.
+    path("variant/", variants.set_variant, name="set_variant"),
     # Editions are selected by a ?ed=<id> query string (not a path prefix), so a
     # section keeps ONE stable URL across editions — the query just picks the
     # variant. No ?ed= serves the default (latest) edition. This keeps the short
     # codes printed in the book (and the QR codes that point at them) resolving
     # to steady URLs regardless of which edition is current.
-    # The reader's variant choice (analysis language ...), saved by POST.
-    path("variant/", variants.set_variant, name="set_variant"),
     path("go/", views.go_code, name="go"),
     # /systems/<version>/ — the per-edition specific-parts catalog. "systems" is
     # a reserved first segment (like "errata"/"go"); listed before the bare
