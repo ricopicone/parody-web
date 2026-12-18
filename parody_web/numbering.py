@@ -777,7 +777,7 @@ def _rewrite_exercise_box(html, eid, label, is_lab, is_starred=False):
         return (open_tag + f'<div class="problem-label">{label}{star_html}'
                 f'{title_html}</div>' + body)
 
-    return pat.sub(rep, html, count=1)
+    return pat.sub(rep, html)
 
 
 # The remaining boxed environments — definitions, theorems, comments, infoboxes
@@ -1312,7 +1312,7 @@ def _inject_figure_numbers(html, fc):
                         f'<span class="fignum">{word} {num}:</span>'
                         f'</figcaption></figure>')
             html = re.sub(r'<img\b[^>]*\bid="' + re.escape(fid)
-                          + r'"[^>]*>', promote, html, count=1)
+                          + r'"[^>]*>', promote, html)
     return html
 
 
@@ -2008,7 +2008,7 @@ def number_artifact(data, references=None, edition_query="",
                     r'(<figure id="' + re.escape(mid) + r'" class="subtables"'
                     r'[^>]*>.*?<figcaption class="subtables-caption">)',
                     r'\1<span class="fignum">Table ' + num + ':</span> ',
-                    html, count=1, flags=re.S)
+                    html, flags=re.S)
                 for sid, letter in lettered:
                     html = re.sub(
                         r'(<table\b[^>]*\bid="' + re.escape(sid)
@@ -2024,7 +2024,7 @@ def number_artifact(data, references=None, edition_query="",
                     r'(<figure id="' + re.escape(mid) + r'" class="figure '
                     r'subfigures"[^>]*>.*?<figcaption class="subfigures-caption">)',
                     r'\1<span class="fignum">Figure ' + num + ':</span> ',
-                    html, count=1, flags=re.S)
+                    html, flags=re.S)
                 for sid, letter in lettered:
                     # bound to the panel's OWN figcaption (stop at its </figure>)
                     # so a label-suppressed (tabular) panel with no figcaption
@@ -2033,7 +2033,7 @@ def number_artifact(data, references=None, edition_query="",
                         r'(<figure id="' + re.escape(sid) + r'" '
                         r'class="subfigure">(?:(?!</figure>).)*?<figcaption>)',
                         r'\1<span class="subfignum">(' + letter + ')</span> ',
-                        html, count=1, flags=re.S)
+                        html, flags=re.S)
 
             # the floats no anchor labels — id-less captioned figures and tables
             # — by position, as pass 1 counted them

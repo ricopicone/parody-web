@@ -324,3 +324,46 @@ class ForReaderTests(TestCase):
     def test_for_reader_unbalanced_returns_unchanged(self):
         html = '<div class="analysis-matlab"><div><p id="a">x</p></div>'
         self.assertEqual(V.for_reader(html, BOOK, CH), html)
+
+
+class VariantEveryCopyTests(TestCase):
+    def test_subtable_float_in_both_options(self):
+        block = ('<figure id="tbl:m" class="subtables">'
+                 '<div class="subtable"><table id="tbl:p1"><caption>P1'
+                 '</caption><tr><td>1</td></tr></table></div>'
+                 '<div class="subtable"><table id="tbl:p2"><caption>P2'
+                 '</caption><tr><td>1</td></tr></table></div>'
+                 '<figcaption class="subtables-caption">Main</figcaption>'
+                 '</figure>')
+        html = _numbered(_both(block), [{"type": "table", "id": "tbl:m"}])
+        self.assertEqual(html.count("Table 1.1:"), 2, html)
+        self.assertEqual(html.count('(a)</span>'), 2, html)
+        self.assertEqual(html.count('(b)</span>'), 2, html)
+
+    def test_subfigure_float_in_both_options(self):
+        block = ('<figure id="fig:m" class="figure subfigures">'
+                 '<figure id="fig:p1" class="subfigure"><img src="a.png">'
+                 '<figcaption>A</figcaption></figure>'
+                 '<figure id="fig:p2" class="subfigure"><img src="b.png">'
+                 '<figcaption>B</figcaption></figure>'
+                 '<figcaption class="subfigures-caption">Main</figcaption>'
+                 '</figure>')
+        html = _numbered(_both(block), [{"type": "figure", "id": "fig:m"}])
+        self.assertEqual(html.count("Figure 1.1:"), 2, html)
+        self.assertEqual(html.count('(a)</span>'), 2, html)
+        self.assertEqual(html.count('(b)</span>'), 2, html)
+
+    def test_captionless_figure_in_both_options(self):
+        block = '<img id="fig:i" src="a.png">'
+        html = _numbered(_both(block), [{"type": "figure", "id": "fig:i"}])
+        self.assertEqual(html.count('<figure id="fig:i"'), 2, html)
+        self.assertEqual(html.count("Figure 1.1:"), 2, html)
+
+    def test_exercise_in_both_options(self):
+        block = ('<div class="x" data-env-type="exercise" id="ex:a">'
+                 '<section><h3>Exercise</h3></section>'
+                 '<div class="px-4 py-3 text-sm text-gray-700">Do it.</div>'
+                 '</div>')
+        html = _numbered(_both(block), [{"type": "exercise", "id": "ex:a"}])
+        self.assertEqual(html.count("Problem 1.1"), 2, html)
+        self.assertEqual(html.count('class="problem-label"'), 2, html)
