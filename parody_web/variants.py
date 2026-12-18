@@ -261,6 +261,8 @@ def page_context(request, book, sections_variants):
         for d in choices for o in _options(book, d) for p in _options(book, d)
         if p != o)
     return {
+        # "ed=b&" on a non-default edition, so a switch link keeps the edition
+        "variant_ed_param": (_ed_query(book)[1:] + "&") if _ed_query(book) else "",
         "variant_choices": choices,
         "variant_switches": switches,
         "variant_css": css,

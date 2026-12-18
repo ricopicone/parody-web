@@ -302,6 +302,14 @@ class EditionTests(TestCase):
         r = c.get(URL + "?ed=b")
         self.assertTrue(r.context["variant_save_url"].endswith("/variant/?ed=b"))
 
+    def test_switch_links_keep_the_edition(self):
+        body = Client().get(URL + "?ed=b").content.decode()
+        self.assertRegex(body, r'href="\?ed=b&amp;analysis=python"|'
+                               r'href="\?ed=b&analysis=python"')
+        r = Client().get(URL + "?ed=b&analysis=python")
+        self.assertEqual(r.context["variant_choices"]["analysis"], "python")
+        self.assertIn('data-variant-analysis="python"', r.content.decode())
+
     def test_set_variant_validates_against_that_edition(self):
         c = Client()
         post = {"dimension": "analysis", "option": "python"}
