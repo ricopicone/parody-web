@@ -39,6 +39,10 @@ class Book(models.Model):
     # structured systems catalog (artifact `parts`): list of systems for this
     # edition's active versions; rendered by the /systems/<version>/ pages.
     parts = models.JSONField(null=True, blank=True)
+    # The artifact's top-level `variants` declaration: reader-selectable
+    # dimensions such as {"analysis": {"label", "options": {key: label},
+    # "default"}}. {} when the book declares none.
+    variants = models.JSONField(default=dict, blank=True)
     # Print PDF this edition's page ranges index into. Empty when the artifact
     # carried no print block — the PDF feature then simply does not exist for
     # this book, which is correct for a web-only build.
@@ -131,6 +135,9 @@ class Section(models.Model):
     # is shared with the next section when both fall on one sheet — intended,
     # so a student printing section by section loses nothing at the seams.
     print_pages = models.JSONField(null=True, blank=True)
+    # Names (sorted) of the variant dimensions this section's html has options
+    # for; [] when it has none.
+    variants = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ["order"]

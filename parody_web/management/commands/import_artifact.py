@@ -224,6 +224,7 @@ class Command(BaseCommand):
                 "cover_image": self.cover,
                 "errata": self.errata,
                 "parts": data.get("parts"),
+                "variants": data.get("variants") or {},
                 # Print PDF metadata (parody `publish` emits it). Absent for a
                 # web-only build, which leaves the PDF feature switched off.
                 "print_pdf": (data.get("print") or {}).get("pdf", ""),
@@ -290,6 +291,7 @@ class Command(BaseCommand):
                         "solutions": sec.get("solutions") or {},
                         "problems": sec.get("problems") or {},
                         "print_pages": (sec.get("print") or {}).get("pages"),
+                        "variants": sec.get("variants") or [],
                     })
                 seen_sec.add((chapter.slug, sec["slug"]))
 

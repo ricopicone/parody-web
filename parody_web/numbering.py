@@ -1888,8 +1888,13 @@ def number_artifact(data, references=None, edition_query="",
             # algorithms render as <figure id="al:.."|"alg:.."> (pseudocode SVGs)
             # and listings as <div id="lst:.." class="listing" data-caption="..">;
             # neither is in `anchors`, so scan the html in document order.
+            # A float that appears in both options of a variant (one id inside
+            # each analysis-* block) is one float: count it once, and let every
+            # occurrence carry that number.
             sh = sec.get("html") or ""
             for fm in re.finditer(r'<figure\b[^>]*\bid="((?:al|alg):[^"]+)"', sh):
+                if fm.group(1) in float_caps.get(sec["slug"], {}):
+                    continue
                 type_counters["algorithm"] = type_counters.get("algorithm", 0) + 1
                 num = f"{cnum}.{type_counters['algorithm']}"
                 targets[fm.group(1)] = {"label": f"Algorithm {num}",
@@ -1897,6 +1902,8 @@ def number_artifact(data, references=None, edition_query="",
                 float_caps.setdefault(sec["slug"], {})[fm.group(1)] = ("Algorithm", num)
             for lm in re.finditer(
                     r'<div\b[^>]*\bid="(lst:[^"]+)"[^>]*\bdata-caption="([^"]*)"', sh):
+                if lm.group(1) in listing_caps.get(sec["slug"], {}):
+                    continue
                 type_counters["listing"] = type_counters.get("listing", 0) + 1
                 num = f"{cnum}.{type_counters['listing']}"
                 targets[lm.group(1)] = {"label": f"Listing {num}",
@@ -2039,7 +2046,7 @@ def number_artifact(data, references=None, edition_query="",
                 inject = (f'<div class="listing-caption"><span class="fignum">'
                           f'Listing {lnum}:</span> {cap_html}</div>')
                 html = re.sub(r'(<div\b[^>]*\bid="' + re.escape(lid) + r'"[^>]*>)',
-                              lambda mo, inj=inject: mo.group(1) + inj, html, count=1)
+                              lambda mo, inj=inject: mo.group(1) + inj, html)
 
             # example environments (::: {.example …}): the box itself is CSS
             # (corner brackets + a faint divider before .example-solution);
