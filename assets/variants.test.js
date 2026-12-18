@@ -116,3 +116,31 @@ test('choosing drops the dimension from the url, keeping the rest', () => {
     for (const k of Object.keys(saved)) globalThis[k] = saved[k];
   }
 });
+
+test('choose saves to the account with keepalive, so leaving at once keeps it', async () => {
+  const sw = {
+    getAttribute: (n) => (n === 'data-save-url' ? '/variant/' : null),
+    querySelectorAll: () => [],
+  };
+  const calls = [];
+  const saved = {
+    document: globalThis.document, location: globalThis.location, fetch: globalThis.fetch,
+  };
+  globalThis.document = {
+    documentElement: { setAttribute() {} },
+    querySelectorAll: (sel) => (sel.includes('data-dimension="analysis"') ? [sw] : []),
+    cookie: 'csrftoken=tok',
+  };
+  globalThis.location = { search: '', pathname: '/s/', hash: '', protocol: 'http:' };
+  globalThis.fetch = (url, opts) => { calls.push([url, opts]); return Promise.resolve(); };
+  try {
+    globalThis.parodyVariants.choose('analysis', 'python');
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], '/variant/');
+  assert.equal(calls[0][1].method, 'POST');
+  assert.equal(calls[0][1].keepalive, true);
+  assert.equal(calls[0][1].body.get('option'), 'python');
+});

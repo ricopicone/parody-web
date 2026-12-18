@@ -112,6 +112,9 @@
       try {
         fetch(url, {
           method: 'POST', body: body, credentials: 'same-origin',
+          // Finish the save even if the reader leaves the page right away;
+          // for a signed-in reader the account choice wins on the next page.
+          keepalive: true,
           headers: { 'X-CSRFToken': readCookie('csrftoken') }
         }).catch(function () {});
       } catch (e) { /* the cookie already holds the choice */ }
