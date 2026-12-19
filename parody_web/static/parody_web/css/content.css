@@ -306,6 +306,13 @@ dl.specs dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
    the number as a gloss — the number is the label, so keep it visually
    secondary: normal weight, italic, muted (task #499 F2). */
 .problem-title { font-weight: 400; font-style: italic; color: var(--ink-muted); }
+/* a short label on a problem (::: {.exercise badge="Hardware required"}). The
+   words are the book's. The shape is .draft-tag's, in the accent rather than
+   its amber, because this describes the problem and isn't a caution. */
+.problem-badge { font-size: var(--fs-xs); font-weight: 600; letter-spacing: .04em;
+    text-transform: uppercase; color: var(--accent-ink); background: var(--accent-wash);
+    border: 1px solid var(--accent-soft); border-radius: 4px; padding: .05rem .35rem;
+    vertical-align: .08em; white-space: nowrap; }
 .problem-body > :first-child { margin-top: 0; }
 .problem-body > :last-child { margin-bottom: 0; }
 

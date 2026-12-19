@@ -774,8 +774,14 @@ def _rewrite_exercise_box(html, eid, label, is_lab, is_starred=False):
         star_html = (' <span class="problem-star" role="img"'
                      ' aria-label="starred problem">\u2605</span>'
                      if is_starred else "")
+        # A badge (badge="Hardware required" in the source) closes the heading.
+        # Like the star it is no part of the label, so a cross-reference never
+        # carries it. Its value is already escaped: it comes from an attribute.
+        badge = re.search(r'\bdata-badge="([^"]+)"', open_tag)
+        badge_html = (f' <span class="problem-badge">{badge.group(1)}</span>'
+                      if badge else "")
         return (open_tag + f'<div class="problem-label">{label}{star_html}'
-                f'{title_html}</div>' + body)
+                f'{title_html}{badge_html}</div>' + body)
 
     return pat.sub(rep, html)
 
