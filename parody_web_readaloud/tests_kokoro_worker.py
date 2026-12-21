@@ -13,8 +13,9 @@ from pathlib import Path
 
 from django.test import SimpleTestCase
 
-from parody_web_readaloud.kokoro_worker import (DirQueue, marks_from_tokens,
-                                                process)
+from parody_web_readaloud.kokoro_worker import (PAUSE_MS, DirQueue,
+                                                marks_from_tokens, pause_plan,
+                                                process, splice_silence)
 
 
 def todo(queue, key, text, book="system-dynamics", chapter="introduction",
@@ -308,3 +309,156 @@ class SecondReviewTests(SimpleTestCase):
             self.assertNotEqual(status, 0)
             voice.return_value.render.assert_not_called()
             self.assertTrue(queue.exists("todo-k1.json"))
+
+
+def _marks(*words):
+    """Marks in the worker's shape from (word, time ms, end ms or None)."""
+    out, start = [], 0
+    for value, time, end in words:
+        mark = {"time": time, "type": "word", "start": start, "value": value}
+        if end is not None:
+            mark["end"] = end
+        out.append(mark)
+        start += len(value.encode("utf-8")) + 1
+    return out
+
+
+class PausePlanTests(SimpleTestCase):
+    """Rico, task 981: a pause after each blank, so the hold falls in silence.
+
+    The player holds a blank at its answer's `end`. Where the answer ran
+    straight into the next word (~30% of blanks) the hold cut into speech.
+    """
+
+    def test_an_answer_running_into_the_next_word_gets_the_whole_pause(self):
+        marks = _marks(("the", 0, 200), ("rate,", 200, 600),
+                       ("which", 600, 900), ("sets", 900, 1200))
+        before = json.dumps(marks)
+        insertions, out = pause_plan(marks, [1])
+        self.assertEqual(insertions, [(600, PAUSE_MS)])
+        self.assertEqual([m["time"] for m in out],
+                         [0, 200, 600 + PAUSE_MS, 900 + PAUSE_MS])
+        self.assertEqual(out[1]["end"], 600)        # the hold: answer said
+        self.assertEqual([m.get("end") for m in out[2:]],
+                         [900 + PAUSE_MS, 1200 + PAUSE_MS])
+        self.assertEqual([m["start"] for m in out], [m["start"] for m in marks])
+        self.assertEqual(json.dumps(marks), before)  # input untouched
+
+    def test_silence_already_there_counts(self):
+        marks = _marks(("rate.", 0, 600), ("Which", 750, 900))
+        insertions, out = pause_plan(marks, [0])
+        self.assertEqual(insertions, [(600, PAUSE_MS - 150)])
+        self.assertEqual(out[1]["time"], 600 + PAUSE_MS)
+
+    def test_enough_silence_adds_none(self):
+        marks = _marks(("rate.", 0, 600), ("Which", 600 + PAUSE_MS + 1, 900))
+        self.assertEqual(pause_plan(marks, [0]), ([], marks))
+
+    def test_a_word_with_no_end_pauses_where_the_next_begins(self):
+        # The box holds such a blank at the next word's start.
+        marks = _marks(("rate", 200, None), ("which", 600, None))
+        insertions, out = pause_plan(marks, [0])
+        self.assertEqual(insertions, [(600, PAUSE_MS)])
+        self.assertEqual(out[1]["time"], 600 + PAUSE_MS)
+
+    def test_the_last_word_and_stray_positions_are_ignored(self):
+        marks = _marks(("a", 0, 100), ("b", 100, 200))
+        self.assertEqual(pause_plan(marks, [1, 7, -1]), ([], marks))
+
+    def test_pauses_accumulate(self):
+        marks = _marks(("a", 0, 100), ("b", 100, 200), ("c", 200, 300),
+                       ("d", 300, 400))
+        insertions, out = pause_plan(marks, [2, 0, 0])
+        self.assertEqual(insertions, [(100, PAUSE_MS), (300, PAUSE_MS)])
+        self.assertEqual([m["time"] for m in out],
+                         [0, 100 + PAUSE_MS, 200 + PAUSE_MS,
+                          300 + 2 * PAUSE_MS])
+        self.assertEqual([m["end"] for m in out],
+                         [100, 200 + PAUSE_MS, 300 + PAUSE_MS,
+                          400 + 2 * PAUSE_MS])
+
+
+class SpliceSilenceTests(SimpleTestCase):
+    def test_silence_goes_where_the_unpadded_audio_was_cut(self):
+        ms = 24                                     # samples per ms at 24 kHz
+        out = splice_silence([1.0] * (3 * ms), [(1, 1), (2, 2)], fade_ms=0)
+        self.assertEqual(out, [1.0] * ms + [0.0] * ms + [1.0] * ms
+                         + [0.0] * (2 * ms) + [1.0] * ms)
+
+    def test_no_insertions_returns_the_samples(self):
+        samples = [0.5] * 10
+        self.assertIs(splice_silence(samples, []), samples)
+
+    def test_the_cut_is_faded_both_ways(self):
+        ms = 24
+        out = splice_silence([1.0] * (20 * ms), [(10, 5)], fade_ms=2)
+        cut, back = 10 * ms, 15 * ms
+        self.assertLess(abs(out[cut - 1]), 0.05)         # faded out
+        self.assertEqual(out[cut - 2 * ms - 1], 1.0)     # before the ramp
+        self.assertEqual(out[cut:back], [0.0] * (5 * ms))
+        self.assertLess(abs(out[back]), 0.05)            # fading back in
+        self.assertEqual(out[back + 2 * ms], 1.0)
+        ramp_out = out[cut - 2 * ms:cut]
+        self.assertEqual(ramp_out, sorted(ramp_out, reverse=True))
+        self.assertEqual(len(out), 25 * ms)
+
+    def test_a_cut_past_the_end_appends(self):
+        out = splice_silence([1.0] * 24, [(5, 1)], fade_ms=0)
+        self.assertEqual(out, [1.0] * 24 + [0.0] * 24)
+
+    @unittest.skipUnless(__import__("importlib").util.find_spec("numpy"),
+                         "numpy is the kokoro extra's")
+    def test_numpy_samples_stay_numpy(self):
+        import numpy as np
+        ms = 24
+        out = splice_silence(np.ones(3 * ms, dtype="float32"), [(1, 1)],
+                             fade_ms=0)
+        self.assertIsInstance(out, np.ndarray)
+        self.assertEqual(out.dtype, np.float32)
+        self.assertEqual(out.tolist(), [1.0] * ms + [0.0] * ms
+                         + [1.0] * (2 * ms))
+
+
+class OneSecondVoicer(FakeVoicer):
+    def render(self, spoken, voice):
+        _, timed = super().render(spoken, voice)
+        return [0.5] * 24000, timed
+
+
+class ProcessPauseTests(SimpleTestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.queue = DirQueue(Path(self.tmp.name))
+        self.encoded = []
+
+    def encode(self, samples, rate=24000):
+        self.encoded.append(len(samples))
+        return b"ID3-fake"
+
+    def _run(self, **entry_extra):
+        todo(self.queue, "k1", "the rate, which sets")
+        if entry_extra:
+            name = "todo-k1.json"
+            entry = json.loads(self.queue.read(name))
+            entry.update(entry_extra)
+            self.queue.write(name, json.dumps(entry).encode(),
+                             "application/json")
+        summary = process(self.queue, OneSecondVoicer(), encode=self.encode,
+                          log=lambda *_: None)
+        return summary, json.loads(self.queue.read("done-k1.marks.json"))
+
+    def test_the_queued_pauses_are_made(self):
+        summary, marks = self._run(pauses=[1])
+        # FakeVoicer: words 100 ms apart, no ends, so the pause goes in where
+        # "which" began (200 ms) and everything after moves by it.
+        self.assertEqual([m["time"] for m in marks],
+                         [0, 100, 200 + PAUSE_MS, 300 + PAUSE_MS])
+        self.assertEqual(self.encoded, [24000 + PAUSE_MS * 24])
+        self.assertEqual(summary["paused"], 1)
+
+    def test_an_entry_from_before_pauses_is_voiced_as_it_was(self):
+        summary, marks = self._run()
+        self.assertEqual([m["time"] for m in marks], [0, 100, 200, 300])
+        self.assertEqual(self.encoded, [24000])
+        self.assertEqual(summary["paused"], 0)

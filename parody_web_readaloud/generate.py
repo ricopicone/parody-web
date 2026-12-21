@@ -16,6 +16,7 @@ does everything the first identity needs, for free; `synthesise` and `reuse`
 are the two ways to arrive at the second, one of which costs money.
 """
 
+import bisect
 import hashlib
 import json
 from dataclasses import dataclass
@@ -97,7 +98,7 @@ class Prepared:
     owners: list
 
 
-def text_key_for(text: str, voice_id: str, engine: str) -> str:
+def text_key_for(text: str, voice_id: str, engine: str, pauses=()) -> str:
     """Identity of the AUDIO: what is said, by whom, on which engine.
 
     Pagination is deliberately absent, and that absence is the point. Moving a
@@ -107,12 +108,42 @@ def text_key_for(text: str, voice_id: str, engine: str) -> str:
 
     Voice and engine are in the key because they change the recording without
     changing a word of the text, so a track made with one must never be handed
-    to a run asking for the other.
+    to a run asking for the other. So are `pauses` (Kokoro's, after blanks:
+    `pause_positions`), for the same reason — and only when there are some, so
+    a section with no blank keeps the key, and the recording, it always had.
     """
     digest = hashlib.sha256()
     digest.update(f"{voice_id}\x00{engine}\x00".encode("utf-8"))
     digest.update(text.encode("utf-8"))
+    if pauses:
+        digest.update(("\x00pauses:" + ",".join(str(p) for p in pauses))
+                      .encode("utf-8"))
     return digest.hexdigest()
+
+
+def pause_positions(tokens, owners) -> list:
+    """Word positions (in the spoken text) the voice pauses after.
+
+    Rico, task 981: a pause after each blank. The player holds a blank when
+    its answer has been said; in about 30% of blanks the answer ran straight
+    into the next word, so the hold cut into speech, and resuming started
+    mid-word. The worker makes the silence (`kokoro_worker.pause_plan`); this
+    says where: after the last word said at or before each blank — the
+    answer's own last word, or for a figure cloze, which is never said, the
+    word before it — wherever anything is said after that.
+
+    From tokens alone, never geometry, so a reflow cannot move a pause and
+    re-key the audio. A blank the page shows no rule for still pauses.
+    """
+    positions = set()
+    for index, token in enumerate(tokens):
+        if token.kind not in ("cloze", "figure_cloze") \
+                and not is_math_cloze(token):
+            continue
+        last = bisect.bisect_right(owners, index) - 1
+        if 0 <= last < len(owners) - 1:
+            positions.add(last)
+    return sorted(positions)
 
 
 def prepare(html: str, pdf_bytes: bytes, math=None) -> Prepared:
@@ -193,9 +224,15 @@ def build_track(html: str, pdf_bytes: bytes, synth, math=None) -> dict:
     return synthesise(prepare(html, pdf_bytes, math=math), synth)
 
 
-def synthesise(prep: Prepared, synth) -> dict:
-    """Buy the audio, and derive every timing from the marks it comes with."""
-    audio_bytes, marks = synth(prep.text)
+def synthesise(prep: Prepared, synth, pauses=()) -> dict:
+    """Buy the audio, and derive every timing from the marks it comes with.
+
+    `pauses` go to a synth only when there are some: they are Kokoro's (the
+    caller passes `pause_positions` for that engine alone), and a synth that
+    does not pause is never asked to.
+    """
+    audio_bytes, marks = (synth(prep.text, pauses=list(pauses)) if pauses
+                          else synth(prep.text))
 
     # Polly reports a mark's `start` as a BYTE offset into exactly the text we
     # sent, so the cursor that maps it onto `owners` has to count bytes too.
@@ -408,7 +445,9 @@ class EstimatedSynth:
     def __init__(self, wpm=150):
         self.wpm = wpm
 
-    def __call__(self, text: str):
+    def __call__(self, text: str, pauses=()):
+        # `pauses` (a Kokoro preview's blanks) are accepted and ignored: the
+        # estimate is a clock, with no voice to fall silent.
         per_word = 60_000 / max(1, self.wpm)
         marks, offset, clock = [], 0, 0
         for word in text.split():

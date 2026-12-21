@@ -6,7 +6,8 @@ from django.test import SimpleTestCase
 
 from parody_web_readaloud.script import Token
 from parody_web_readaloud.speech import (SkipMath, SreMath, _sre_script,
-                                         build_speech, sre_available)
+                                         build_speech, sre_available,
+                                         text_hyphens)
 
 
 class _SpokenMath:
@@ -780,3 +781,73 @@ class LecturerReadingTests(SimpleTestCase):
         text, _ = build_speech(tokens, math=SreMath())
         self.assertEqual(text,
                          "x 1 hat equals P inverse A P, which is A prime, x 2")
+
+
+class TextHyphenTests(SimpleTestCase):
+    """Rico, task 981: "we wouldn't use \\text{-} to mean minus".
+
+    SRE read every hyphen inside \\text{} as "minus": "rigid minus body
+    freedoms", "in minus phase", "kg minus m" (7 groups in the three books).
+    """
+
+    def test_a_hyphen_between_words_is_a_space(self):
+        self.assertEqual(text_hyphens("6 \\text{ rigid-body freedoms}"),
+                         "6 \\text{ rigid body freedoms}")
+        self.assertEqual(
+            text_hyphens("(\\text{in-phase}) + j\\, (\\text{quadrature})."),
+            "(\\text{in phase}) + j\\, (\\text{quadrature}).")
+        self.assertEqual(text_hyphens("\\text{(A-types in series), or}"),
+                         "\\text{(A types in series), or}")
+
+    def test_every_text_mode_command(self):
+        for command in ("text", "textrm", "textit", "textbf", "textsf",
+                        "mbox"):
+            self.assertEqual(text_hyphens(f"\\{command}{{in-phase}}"),
+                             f"\\{command}{{in phase}}")
+
+    def test_a_compound_unit_is_named(self):
+        # The numerator's last unit is plural, the denominator's singular,
+        # as SRE names \\mathrm units ("0.5 rad per second").
+        self.assertEqual(text_hyphens("0.0967\\ \\text{N-m/A}."),
+                         "0.0967\\ \\text{newton meters per ampere}.")
+        self.assertEqual(text_hyphens("0.324\\ \\text{kg-m}^2,"),
+                         "0.324\\ \\text{kilogram meters}^2,")
+        self.assertEqual(text_hyphens("36.9\\ \\text{N-m-s/rad}."),
+                         "36.9\\ \\text{newton meter seconds per radian}.")
+
+    def test_maths_minus_and_hyphenless_text_are_untouched(self):
+        for latex in ("a - b", "x_{n-1}", "\\mathrm{N-m}", "\\text{rad/s}",
+                      "\\operatorname{sat}(u-1)", "\\text{a-$x$}", ""):
+            self.assertEqual(text_hyphens(latex), latex)
+
+    def test_a_nested_group_keeps_its_braces(self):
+        self.assertEqual(text_hyphens("\\text{state-{space} form}-1"),
+                         "\\text{state {space} form}-1")
+
+    def test_speak_all_sends_the_rewrite_and_render_all_does_not(self):
+        sent = []
+
+        class Spy(SreMath):
+            def _invoke(self, payload):
+                sent.append([item["latex"] for item in payload["items"]])
+                return {"texts": ["x"], "svgs": ["<svg/>"]}
+
+        Spy().speak_all([("\\text{in-phase}", False)])
+        Spy().render_all([("\\text{in-phase}", False)])
+        self.assertEqual(sent, [["\\text{in phase}"], ["\\text{in-phase}"]])
+
+    @unittest.skipUnless(shutil.which("node") and _sre_script().exists(),
+                         "needs node + SRE")
+    def test_the_books_groups_are_read_without_minus(self):
+        said = SreMath().speak_all([(latex, True) for latex in (
+            "K_t = 0.0967\\ \\text{N-m/A}.",
+            "J = 0.381\\cdot 10^{-3}\\ \\text{kg-m}^2,",
+            "B_r = 36.9\\cdot 10^{-6}\\ \\text{N-m-s/rad}.",
+            "6\\ \\text{rigid-body freedoms}",
+            "(\\text{in-phase}) + j\\, (\\text{quadrature}).")])
+        self.assertFalse([s for s in said if "minus" in s], said)
+        self.assertIn("0.0967 newton meters per ampere", said[0])
+        self.assertIn("kilogram meters squared", said[1])
+        self.assertIn("newton meter seconds per radian", said[2])
+        self.assertIn("rigid body freedoms", said[3])
+        self.assertIn("in phase", said[4])
