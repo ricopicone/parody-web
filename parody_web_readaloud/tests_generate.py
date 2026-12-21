@@ -603,3 +603,67 @@ class SynthesisePausesTests(SimpleTestCase):
         synthesise(prep, plain)
         synthesise(prep, pausing, pauses=[4])
         self.assertEqual(seen, ["plain", [4]])
+
+
+class HoldInSilenceTests(SimpleTestCase):
+    """End to end, worker to box: a blank holds where its silence STARTS.
+
+    The worker pads the silence after a blank (kokoro_worker.pause_plan) and
+    moves every later word; the box then holds the blank (generate._assemble).
+    If the two disagree on where the answer stopped, the hold drifts to the
+    END of the silence — the next word's onset — which is the very cut into
+    speech the pause exists to remove. Review of the pause change found it
+    did, for a figure cloze and for an answer Kokoro left a word untimed in.
+    """
+
+    def _hold(self, tokens, timed):
+        from parody_web_readaloud.align import Placed
+        from parody_web_readaloud.generate import Prepared
+        from parody_web_readaloud.kokoro_worker import (PAUSE_MS,
+                                                        marks_from_tokens,
+                                                        pause_plan)
+        from parody_web_readaloud.speech import build_speech
+        text, owners = build_speech(tokens, math=SkipMath())
+        prep = Prepared(tokens=tokens, pages=[[100, 100]], svgs={},
+                        text=text, owners=owners,
+                        placed=[Placed(token=t, index=i, page=0,
+                                       box=(0, 0, 10, 10))
+                                for i, t in enumerate(tokens)])
+        pauses = pause_positions(tokens, owners)
+        marks, _ = marks_from_tokens(text, timed)
+        insertions, shifted = pause_plan(marks, pauses)
+        track = synthesise(prep, lambda t, pauses=(): (b"x", shifted),
+                           pauses=pauses)
+        self.assertEqual(len(insertions), 1)
+        (cut, add), = insertions
+        self.assertEqual(add, PAUSE_MS)
+        (cloze,) = track["clozes"]
+        return cloze["end_ms"], cut
+
+    def test_an_answer_with_every_word_timed(self):
+        hold, silence = self._hold(
+            [Token("word", "fixed"), Token("cloze", answer=["rate"]),
+             Token("word", "which")],
+            [("fixed", 0.0, 0.3), ("rate", 0.3, 0.6), ("which", 0.6, 0.9)])
+        self.assertEqual(hold, silence)
+
+    def test_a_figure_cloze(self):
+        hold, silence = self._hold(
+            [Token("word", "see"), Token("figure_cloze", src="f.png"),
+             Token("word", "then")],
+            [("see", 0.0, 0.3), ("then", 0.3, 0.6)])
+        self.assertEqual(hold, silence)
+
+    def test_an_answer_whose_last_word_kokoro_did_not_time(self):
+        hold, silence = self._hold(
+            [Token("word", "is"), Token("cloze", answer=["x", "—"]),
+             Token("word", "then")],
+            [("is", 0.0, 0.2), ("x", 0.2, 0.4), ("then", 0.4, 0.7)])
+        self.assertEqual(hold, silence)
+
+    def test_an_answer_with_an_untimed_word_before_its_last(self):
+        hold, silence = self._hold(
+            [Token("word", "is"), Token("cloze", answer=["—", "rate"]),
+             Token("word", "then")],
+            [("is", 0.0, 0.2), ("rate", 0.2, 0.5), ("then", 0.5, 0.8)])
+        self.assertEqual(hold, silence)

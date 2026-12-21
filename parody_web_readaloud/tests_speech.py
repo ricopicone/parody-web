@@ -820,6 +820,12 @@ class TextHyphenTests(SimpleTestCase):
                       "\\operatorname{sat}(u-1)", "\\text{a-$x$}", ""):
             self.assertEqual(text_hyphens(latex), latex)
 
+    def test_maths_inside_a_text_group_keeps_its_minus(self):
+        # MathJax reads \(...\) in \text{} as maths: "for n minus 1 steps".
+        for latex in ("\\text{for \\(n-1\\) steps}",
+                      "\\text{for \\[n-1\\] steps}"):
+            self.assertEqual(text_hyphens(latex), latex)
+
     def test_a_nested_group_keeps_its_braces(self):
         self.assertEqual(text_hyphens("\\text{state-{space} form}-1"),
                          "\\text{state {space} form}-1")

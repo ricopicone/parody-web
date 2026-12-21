@@ -354,12 +354,15 @@ class PausePlanTests(SimpleTestCase):
         marks = _marks(("rate.", 0, 600), ("Which", 600 + PAUSE_MS + 1, 900))
         self.assertEqual(pause_plan(marks, [0]), ([], marks))
 
-    def test_a_word_with_no_end_pauses_where_the_next_begins(self):
-        # The box holds such a blank at the next word's start.
+    def test_a_word_with_no_end_pauses_where_the_next_began(self):
+        # And is given that end: the box would otherwise hold at the next
+        # word's start, which the silence has moved to its far side.
         marks = _marks(("rate", 200, None), ("which", 600, None))
         insertions, out = pause_plan(marks, [0])
         self.assertEqual(insertions, [(600, PAUSE_MS)])
+        self.assertEqual(out[0]["end"], 600)
         self.assertEqual(out[1]["time"], 600 + PAUSE_MS)
+        self.assertNotIn("end", marks[0])           # input untouched
 
     def test_the_last_word_and_stray_positions_are_ignored(self):
         marks = _marks(("a", 0, 100), ("b", 100, 200))
