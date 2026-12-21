@@ -38,13 +38,17 @@ class QueuedSynth:
         # filters on (book, chapter, section).
         self.context = {}
 
-    def key_for(self, text: str) -> tuple:
-        """(the annotated text Kokoro says, the text_key its audio is filed by)."""
-        spoken = spoken_form(text, self.engine, self.table)
-        return spoken, text_key_for(spoken, self.voice, self.engine)
+    def key_for(self, text: str, pauses=()) -> tuple:
+        """(the annotated text Kokoro says, the text_key its audio is filed by).
 
-    def __call__(self, text: str):
-        spoken, key = self.key_for(text)
+        `pauses` are the words the voice pauses after (`generate.pause_positions`):
+        part of the recording, so part of its key.
+        """
+        spoken = spoken_form(text, self.engine, self.table)
+        return spoken, text_key_for(spoken, self.voice, self.engine, pauses)
+
+    def __call__(self, text: str, pauses=()):
+        spoken, key = self.key_for(text, pauses)
         audio, marks = f"done-{key}.mp3", f"done-{key}.marks.json"
         if self.store.exists(audio) and self.store.exists(marks):
             return (self.store.read(audio),
@@ -54,6 +58,9 @@ class QueuedSynth:
             entry = {
                 "text": text, "spoken": spoken, "voice": self.voice,
                 "engine": self.engine, "text_key": key,
+                # Word positions in `text` to pause after (after each blank's
+                # answer); the worker makes the silence, see pause_plan.
+                "pauses": list(pauses),
                 "book": self.context.get("book", ""),
                 "chapter": self.context.get("chapter", ""),
                 "section": self.context.get("section", ""),

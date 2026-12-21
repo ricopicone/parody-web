@@ -37,7 +37,8 @@ from parody_web import printing
 from parody_web.models import Book, Section
 
 from ... import refs
-from ...generate import (EstimatedSynth, PollySynth, cloze_count, prepare,
+from ...generate import (EstimatedSynth, PollySynth, cloze_count,
+                         pause_positions, prepare,
                          reuse, synthesise, text_key_for)
 from ...models import ReadAlongTrack
 from ...pronounce import KOKORO, engine_family, engine_id, spoken_form
@@ -315,7 +316,14 @@ class Command(BaseCommand):
         # Kokoro's key covers the correction-table annotations that apply to
         # THIS text, so a table edit re-keys only sections using the edited
         # words. For Polly `spoken_form` returns the text itself.
-        text_key = text_key_for(spoken_form(prep.text, engine), voice, engine)
+        #
+        # Kokoro pauses after each blank (task 981), and the pauses are part
+        # of the recording, so of its key: a section with no blank keeps the
+        # key it had. Never Polly's — its keys, and its bill, stay as they were.
+        pauses = (pause_positions(prep.tokens, prep.owners)
+                  if engine_family(engine) == KOKORO else [])
+        text_key = text_key_for(spoken_form(prep.text, engine), voice, engine,
+                                pauses)
 
         if exact is not None and exact.text_key in ("", text_key) \
                 and not options["force"] \
@@ -394,7 +402,7 @@ class Command(BaseCommand):
                                  "chapter": section.chapter.slug,
                                  "section": section.key}
             try:
-                track = synthesise(prep, synth)
+                track = synthesise(prep, synth, pauses=pauses)
             except NotVoicedYet:
                 # Queued for the laptop worker. No row: the reader keeps
                 # whatever this cut already serves until the audio is back.

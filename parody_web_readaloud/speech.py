@@ -172,6 +172,61 @@ _LECTURER_WORDS = [
 ]
 
 
+# A hyphen in text mode is a hyphen: Rico, task 981, "we wouldn't use
+# \text{-} to mean minus". SRE read all seven in the books as "minus" ("rigid
+# minus body freedoms", "kg minus m"). Between words it is a space; a group
+# that is only unit symbols joined by - and / is named, because "kg m" is read
+# as letters ("cap N m per cap A") where the lecturer says "newton meters per
+# ampere". Plural before the slash, singular after it, as SRE names units.
+_TEXT_MODE = re.compile(r"\\(?:text|textrm|textit|textbf|textsf|mbox)\s*(?=\{)")
+_UNIT_NAMES = {
+    "N": "newton", "m": "meter", "mm": "millimeter", "cm": "centimeter",
+    "km": "kilometer", "s": "second", "ms": "millisecond", "min": "minute",
+    "h": "hour", "kg": "kilogram", "g": "gram", "A": "ampere",
+    "mA": "milliampere", "V": "volt", "mV": "millivolt", "W": "watt",
+    "J": "joule", "rad": "radian", "Hz": "hertz", "Pa": "pascal",
+}
+_UNIT_RUN = r"(?:%s)(?:-(?:%s))*" % (("|".join(_UNIT_NAMES),) * 2)
+_UNIT_GROUP = re.compile(r"\s*(%s)(?:/(%s))?\s*" % (_UNIT_RUN, _UNIT_RUN))
+
+
+def _unit_words(inner):
+    """\\text{N-m/A} -> "newton meters per ampere"; None if not only units."""
+    found = _UNIT_GROUP.fullmatch(inner)
+    if not found or "-" not in inner:
+        return None
+    top = [_UNIT_NAMES[u] for u in found.group(1).split("-")]
+    if not top[-1].endswith("z"):
+        top[-1] += "s"
+    words = " ".join(top)
+    if found.group(2):
+        words += " per " + " ".join(_UNIT_NAMES[u]
+                                    for u in found.group(2).split("-"))
+    return words
+
+
+def text_hyphens(latex):
+    """`latex` with every hyphen in a text-mode group made a word break.
+
+    Only for what is SPOKEN: what is drawn keeps its hyphen. A group holding
+    maths (`$`) is left alone, since a hyphen there may be a minus.
+    """
+    if not latex or "-" not in latex:
+        return latex
+    out, at = [], 0
+    for command in _TEXT_MODE.finditer(latex):
+        if command.start() < at:
+            continue                    # inside a group already copied
+        inner, end = _braced(latex, command.end())
+        if "-" in inner and "$" not in inner:
+            words = _unit_words(inner)
+            inner = words if words is not None else inner.replace("-", " ")
+        out.append(latex[at:command.end()] + "{" + inner + "}")
+        at = end
+    out.append(latex[at:])
+    return "".join(out)
+
+
 def natural_math_words(said):
     """SRE's words for a slash, a transpose and a partial, as said aloud.
 
@@ -217,7 +272,11 @@ def natural_math_words(said):
 # letter is the letter (\mathcal{I} is "I", not "script I"), in speak.mjs once
 # more; and a definition, theorem, example, figure or table is referred to by
 # the number print gives it (the labels come from parody_web.numbering).
-SPEECH_VERSION = "8"
+# "9": a hyphen in \text{} is not "minus" ("rigid body", "newton meters per
+# ampere"), in Python, so the box's speak.mjs is unchanged; and Kokoro pauses
+# after each blank (generate.pause_positions), which re-keys only sections
+# with blanks. Bumped for both: the heal must look again to find either.
+SPEECH_VERSION = "9"
 
 # A subscript on one of these is a LIMIT ("the sum from k equals 0"), which SRE
 # never reads as "sub" — so it is neither simple nor compound for the rule.
@@ -380,8 +439,9 @@ class SreMath:
         return _sre_script()
 
     def speak_all(self, items):
+        spoken = [(text_hyphens(latex), display) for latex, display in items]
         return [natural_math_words(tidy_math_speech(said))
-                for said in self._call(items)["texts"]]
+                for said in self._call(spoken)["texts"]]
 
     def render_all(self, items):
         """SVG per expression, for the blanks that have to reveal one."""

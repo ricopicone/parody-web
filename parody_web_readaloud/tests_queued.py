@@ -71,6 +71,27 @@ class QueuedSynthTests(SimpleTestCase):
             text_key_for(spoken_form(TEXT, "kokoro"), "am_puck", "kokoro"))
         self.assertEqual(self.spoken, spoken_form(TEXT, "kokoro"))
 
+    def test_pauses_are_queued_and_keyed(self):
+        # The worker pauses after these words (after each blank's answer), and
+        # audio with pauses is a different recording from audio without.
+        spoken, key = self.synth.key_for(TEXT, pauses=[4])
+        self.assertEqual(spoken, self.spoken)
+        self.assertEqual(key, text_key_for(spoken, "am_puck", "kokoro",
+                                           pauses=[4]))
+        self.assertNotEqual(key, self.key)
+        with self.assertRaises(NotVoicedYet) as caught:
+            self.synth(TEXT, pauses=[4])
+        self.assertEqual(caught.exception.text_key, key)
+        entry = json.loads(self.store.read(f"todo-{key}.json"))
+        self.assertEqual(entry["pauses"], [4])
+        self.assertEqual(entry["text_key"], key)
+
+    def test_no_pauses_queues_an_empty_list(self):
+        with self.assertRaises(NotVoicedYet):
+            self.synth(TEXT)
+        entry = json.loads(self.store.read(f"todo-{self.key}.json"))
+        self.assertEqual(entry["pauses"], [])
+
 
 class QueueBackendTests(SimpleTestCase):
     def test_disk_queue_root_is_separate(self):

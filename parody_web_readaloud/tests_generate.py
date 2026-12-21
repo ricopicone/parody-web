@@ -3,8 +3,10 @@ import fitz
 from django.test import SimpleTestCase
 
 from parody_web_readaloud.generate import (build_track, chunk_text,
-                                          cloze_boxes, prepare, reuse,
-                                          synthesise, text_key_for)
+                                          cloze_boxes, pause_positions,
+                                          prepare, reuse, synthesise,
+                                          text_key_for)
+from parody_web_readaloud.script import Token
 from parody_web_readaloud.speech import SkipMath
 
 
@@ -524,3 +526,80 @@ class SpokenEndTests(SimpleTestCase):
                          [w.get("spoken_end_ms") for w in made["words"]])
         self.assertEqual(moved["clozes"][0]["end_ms"],
                          made["clozes"][0]["end_ms"])
+
+
+class PausePositionTests(SimpleTestCase):
+    """Rico, task 981: the voice pauses after each blank's answer.
+
+    The player holds a blank when its answer has been said, and in ~30% of
+    blanks the answer ran straight into the next word, so the hold cut into
+    speech. These are the words a pause follows: the last word said at or
+    before each blank, wherever something is said after it.
+    """
+
+    def test_after_a_cloze_answers_last_word(self):
+        tokens = [Token("word", "fixed"),
+                  Token("cloze", answer=["sampling", "rate"], trail=","),
+                  Token("word", "which")]
+        self.assertEqual(pause_positions(tokens, [0, 1, 1, 2]), [2])
+
+    def test_after_a_clozed_equation(self):
+        tokens = [Token("word", "so"),
+                  Token("math", latex="x = \\class{cloze-key}{2}", blanks=1),
+                  Token("word", "and")]
+        self.assertEqual(pause_positions(tokens, [0, 1, 1, 1, 2]), [3])
+
+    def test_a_figure_cloze_pauses_after_the_word_before_it(self):
+        tokens = [Token("word", "see"), Token("figure_cloze", src="f.png"),
+                  Token("word", "then")]
+        self.assertEqual(pause_positions(tokens, [0, 2]), [0])
+
+    def test_none_at_the_end_or_before_anything_is_said(self):
+        tokens = [Token("figure_cloze", src="f.png"), Token("word", "then"),
+                  Token("cloze", answer=["last"])]
+        self.assertEqual(pause_positions(tokens, [1, 2]), [])
+
+    def test_plain_maths_and_words_do_not_pause(self):
+        tokens = [Token("word", "so"), Token("math", latex="x = 2"),
+                  Token("word", "and")]
+        self.assertEqual(pause_positions(tokens, [0, 1, 1, 1, 2]), [])
+
+    def test_two_blanks_meeting_pause_once_each(self):
+        tokens = [Token("cloze", answer=["a"]), Token("cloze", answer=["b"]),
+                  Token("figure_cloze", src="f.png"), Token("word", "c")]
+        self.assertEqual(pause_positions(tokens, [0, 1, 3]), [0, 1])
+
+
+class PausedTextKeyTests(SimpleTestCase):
+    def test_no_pauses_is_the_key_it_always_was(self):
+        import hashlib
+        old = hashlib.sha256("am_puck\x00kokoro\x00a b c".encode()).hexdigest()
+        self.assertEqual(text_key_for("a b c", "am_puck", "kokoro"), old)
+        self.assertEqual(text_key_for("a b c", "am_puck", "kokoro", pauses=[]),
+                         old)
+
+    def test_pauses_are_part_of_the_audio_identity(self):
+        plain = text_key_for("a b c", "am_puck", "kokoro")
+        one = text_key_for("a b c", "am_puck", "kokoro", pauses=[0])
+        other = text_key_for("a b c", "am_puck", "kokoro", pauses=[1])
+        self.assertEqual(len({plain, one, other}), 3)
+
+
+class SynthesisePausesTests(SimpleTestCase):
+    def test_pauses_reach_a_synth_that_asks_and_no_other(self):
+        prep = prepare("<p>at a fixed <span class=\"cloze-key\">sampling "
+                       "rate</span>, which sets the pace.</p>", _page_pdf(),
+                       math=SkipMath())
+        seen = []
+
+        def plain(text):
+            seen.append("plain")
+            return fake_synth(text)
+
+        def pausing(text, pauses=()):
+            seen.append(list(pauses))
+            return fake_synth(text)
+
+        synthesise(prep, plain)
+        synthesise(prep, pausing, pauses=[4])
+        self.assertEqual(seen, ["plain", [4]])

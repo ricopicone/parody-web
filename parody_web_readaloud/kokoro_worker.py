@@ -162,6 +162,78 @@ def marks_from_tokens(text: str, timed: list) -> tuple:
     return marks, interpolated
 
 
+PAUSE_MS = 300       # silence after a blank's answer, at the least
+FADE_MS = 8          # ramp either side of a cut into speech, so it cannot click
+
+
+def pause_plan(marks: list, positions, at_least_ms: int = PAUSE_MS) -> tuple:
+    """Where silence must go so each listed word is followed by enough of it.
+
+    Rico, task 981: a pause after each blank. The player holds a blank when
+    its answer stops sounding (the word's `end`), and in ~30% of blanks the
+    answer ran straight into the next word, so the hold cut into speech and
+    resuming began mid-word. `positions` are the words to pause after
+    (`generate.pause_positions`, queued as `pauses`).
+
+    The silence goes where the word's sound stops — or, if it has no `end`,
+    where the next word begins, which is where the box then holds — and is
+    only what the gap already there lacks: Kokoro's own pause at a full stop
+    counts. Prosody is untouched; the voice simply waits.
+
+    Returns (insertions, marks): [(ms into the UNPADDED audio, ms of silence)]
+    ascending, for `splice_silence`; and a copy of `marks` with every later
+    word moved by the silence before it. Byte offsets do not move, and the
+    paused word keeps its `end`, so the hold still falls where the answer
+    stops — now at the start of the silence.
+    """
+    out = [dict(mark) for mark in marks]
+    insertions = []
+    for p in sorted({p for p in positions if 0 <= p < len(marks) - 1}):
+        following = marks[p + 1]["time"]
+        cut = min(marks[p].get("end", following), following)
+        add = at_least_ms - (following - cut)
+        if add <= 0:
+            continue
+        insertions.append((cut, add))
+        for mark in out[p + 1:]:
+            mark["time"] += add
+            if "end" in mark:
+                mark["end"] += add
+    return insertions, out
+
+
+def splice_silence(samples, insertions, rate: int = RATE,
+                   fade_ms: int = FADE_MS):
+    """`samples` with silence inserted per `pause_plan`, each cut faded.
+
+    A cut lands on a 25 ms frame edge that may be mid-phoneme, so the audio
+    ramps to nothing over `fade_ms` before it and back up after. Numpy in,
+    numpy out (Kokoro's audio); a plain list works too, for the tests.
+    """
+    if not insertions:
+        return samples
+    per_ms = rate // 1000
+    if isinstance(samples, list):
+        data, zeros, join = list(samples), (lambda n: [0.0] * n), \
+            (lambda parts: [x for part in parts for x in part])
+    else:
+        import numpy as np
+        data = np.array(samples, copy=True)
+        zeros = (lambda n: np.zeros(n, dtype=data.dtype))
+        join = np.concatenate
+    parts, at = [], 0
+    for cut_ms, add_ms in insertions:
+        cut = min(len(data), max(at, cut_ms * per_ms))
+        n = min(fade_ms * per_ms, cut - at, len(data) - cut)
+        for k in range(n):
+            data[cut - 1 - k] *= k / n          # down to 0 at the cut
+            data[cut + k] *= k / n              # and back up after it
+        parts += [data[at:cut], zeros(add_ms * per_ms)]
+        at = cut
+    parts.append(data[at:])
+    return join(parts)
+
+
 class DirQueue:
     """The queue as files in a directory: for tests and a disk-backed host."""
 
@@ -315,7 +387,7 @@ def encode_mp3(samples, rate: int = RATE) -> bytes:
 def process(queue, voicer, *, encode=encode_mp3, book=None, chapters=(),
             limit=None, dry_run=False, log=print) -> dict:
     """Voice every matching todo entry; returns a summary for the host."""
-    voiced = cleared = pending = interpolated = failed = 0
+    voiced = cleared = pending = interpolated = failed = paused = 0
     books = set()
     for name in queue.todo():
         entry = json.loads(queue.read(name).decode("utf-8"))
@@ -342,6 +414,10 @@ def process(queue, voicer, *, encode=encode_mp3, book=None, chapters=(),
         try:
             samples, timed = voicer.render(entry["spoken"], entry["voice"])
             marks, filled = marks_from_tokens(entry["text"], timed)
+            # An entry queued before pauses existed has none, and is voiced
+            # exactly as it would have been.
+            insertions, marks = pause_plan(marks, entry.get("pauses") or [])
+            samples = splice_silence(samples, insertions)
             queue.write(audio_name, encode(samples), "audio/mpeg")
             queue.write(marks_name, json.dumps(marks).encode("utf-8"),
                         "application/json")
@@ -354,11 +430,13 @@ def process(queue, voicer, *, encode=encode_mp3, book=None, chapters=(),
         queue.delete(name)                  # last: a crash re-voices, never loses
         voiced += 1
         interpolated += filled
+        paused += len(insertions)
         books.add(entry.get("book", ""))
         log(f"voiced {where}: {len(marks)} words "
-            f"({filled} interpolated) in {time.monotonic() - began:.1f}s")
+            f"({filled} interpolated, {len(insertions)} pauses) "
+            f"in {time.monotonic() - began:.1f}s")
     return {"voiced": voiced, "cleared": cleared, "pending": pending,
-            "interpolated": interpolated, "failed": failed,
+            "interpolated": interpolated, "failed": failed, "paused": paused,
             "books": sorted(b for b in books if b)}
 
 

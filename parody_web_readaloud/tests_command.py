@@ -470,6 +470,46 @@ class KokoroQueueTests(RepaginationTests):
         self.assertIn("have al", out)
         self.assertEqual(self._todos(), [])
 
+    def test_a_blank_is_queued_with_a_pause_after_its_answer(self):
+        self._kokoro()
+        entry = json.loads(self._todos()[0].read_text())
+        self.assertEqual(entry["pauses"], [4])
+        self.assertEqual(entry["text"].split()[4], "rate,")
+
+    def test_the_track_is_keyed_with_its_pauses(self):
+        from parody_web_readaloud.generate import text_key_for
+        self._kokoro()
+        entry = json.loads(self._todos()[0].read_text())
+        self._voice_the_queue()
+        self._kokoro()
+        row = self._puck()
+        self.assertEqual(row.text_key, entry["text_key"])
+        self.assertEqual(row.text_key, text_key_for(
+            entry["spoken"], "am_puck", "kokoro", pauses=[4]))
+        self.assertEqual(list(self.queue.glob("done-*")), [])
+
+    def test_a_preview_of_a_section_with_a_blank_still_runs(self):
+        # --no-audio estimates the timings; it has no voice to pause.
+        out, err = self._kokoro(no_audio=True)
+        self.assertIn("made al", out, err)
+        self.assertEqual(self._todos(), [])
+
+    def test_a_track_voiced_without_pauses_is_requeued(self):
+        # What every Puck track with a blank was before the pauses: the heal,
+        # seeing a new narration version, must queue it again.
+        from parody_web_readaloud.generate import text_key_for
+        self._kokoro()
+        entry = json.loads(self._todos()[0].read_text())
+        self._voice_the_queue()
+        self._kokoro()
+        ReadAlongTrack.objects.filter(pk=self._puck().pk).update(
+            text_key=text_key_for(entry["spoken"], "am_puck", "kokoro"),
+            engine="kokoro@000000000000")
+        out, _ = self._kokoro()
+        self.assertIn("queued al", out)
+        self.assertEqual(json.loads(self._todos()[0].read_text())["pauses"],
+                         [4])
+
     def _with_table(self, extra):
         from unittest import mock
 

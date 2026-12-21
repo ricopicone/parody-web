@@ -831,6 +831,14 @@ a blank holds there rather than at the next word's start, which with exact
 onsets would clip the answer or let the next word begin. The MP3 is constant
 bitrate (~64 kbps), so a seek lands where the highlight believes it does.
 
+Kokoro also pauses after every blank (since 0.110.2), so the hold falls in
+silence and "Continue" starts cleanly. The queue entry's `pauses` lists the
+words of `text` to pause after (each blank's last spoken word, or the word
+before a figure cloze). The worker adds just enough silence there for 300 ms
+to follow, faded at the cut, and moves the later word marks by it. The pauses
+are part of the text key, so only sections with blanks are re-voiced when they
+change; Polly's keys never include them.
+
 The worker says exactly what the host queued and times exactly the host's
 words, so a laptop on a different parody-web or SRE cannot produce audio for
 the wrong text.
