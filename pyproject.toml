@@ -43,6 +43,9 @@ readalong = [
 kokoro = [
     "kokoro==0.9.4; python_version < '3.13'",
     "misaki[en]==0.9.4; python_version < '3.13'",
+    # torch 2.16 has no torch.jit.script, which curated_transformers (misaki[en]
+    # -> spaCy) calls on import: every section failed to voice (2026-12-21).
+    "torch<2.16; python_version < '3.13'",
     "soundfile>=0.13",
     "boto3>=1.34",
 ]

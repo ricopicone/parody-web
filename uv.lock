@@ -2201,7 +2201,7 @@ wheels = [
 
 [[package]]
 name = "parody-web"
-version = "0.115.0"
+version = "0.117.0"
 source = { editable = "." }
 dependencies = [
     { name = "django" },
@@ -2213,6 +2213,8 @@ kokoro = [
     { name = "kokoro", marker = "python_full_version < '3.13'" },
     { name = "misaki", extra = ["en"], marker = "python_full_version < '3.13'" },
     { name = "soundfile" },
+    { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and python_full_version < '3.13'" },
 ]
 print = [
     { name = "pypdf" },
@@ -2232,6 +2234,7 @@ requires-dist = [
     { name = "pymupdf", marker = "extra == 'readalong'", specifier = ">=1.24" },
     { name = "pypdf", marker = "extra == 'print'", specifier = ">=4.0" },
     { name = "soundfile", marker = "extra == 'kokoro'", specifier = ">=0.13" },
+    { name = "torch", marker = "python_full_version < '3.13' and extra == 'kokoro'", specifier = "<2.16" },
 ]
 provides-extras = ["print", "readalong", "kokoro"]
 
