@@ -327,18 +327,23 @@ def _assemble(prep: Prepared, words: list, audio_bytes) -> dict:
         span[0] = min(span[0], entry["start_ms"])
         span[1] = max(span[1], entry["end_ms"])
 
-    # When a token's own sound stops, where every one of its words knows it.
+    # When a token's own sound stops, where its LAST word knows it.
     # A word's `end_ms` is the NEXT word's start, which with exact (Kokoro)
     # onsets is the instant the next word begins: a blank held there clipped
     # its answer or let the next word start. Hold when the answer is said.
-    said = {}
+    #
+    # The last word decides, not every word: one Kokoro left untimed earlier
+    # in an answer ("— rate") says nothing about when the answer stops, and
+    # treating it as "unknown" held the blank at the next word's onset — the
+    # END of the silence the worker now pads after a blank, not its start.
+    said, last_known = {}, {}
     for entry in words:
         token = entry["token"]
         end = entry.get("spoken_end_ms")
-        if end is None:
-            said[token] = None
-        elif said.get(token, 0) is not None:
-            said[token] = max(said.get(token, 0), end)
+        last_known[token] = end is not None
+        if end is not None:
+            said[token] = max(said.get(token, end), end)
+    said = {token: end for token, end in said.items() if last_known[token]}
 
     clozes = []
     for spot in prep.placed:
@@ -373,7 +378,7 @@ def _assemble(prep: Prepared, words: list, audio_bytes) -> dict:
     # A figure cloze is never spoken, so it has no window of its own. Make it
     # due when the word before it finishes, or it would sit at 0 and fire at
     # the very start of the section.
-    _time_silent_clozes(prep.placed, clozes, window)
+    _time_silent_clozes(prep.placed, clozes, window, said)
 
     # Timed maths regions, so a reader can skip the rest of a long expression.
     # SRE is verbose by necessity — a modest integral becomes a long sentence —
@@ -416,14 +421,22 @@ def _render_cloze_maths(tokens, math):
     return {i: svg for i, svg in zip(positions, svgs) if svg}
 
 
-def _time_silent_clozes(placed, clozes, window):
-    """Give unspoken clozes the end time of the last spoken token before them."""
+def _time_silent_clozes(placed, clozes, window, said=None):
+    """Give unspoken clozes the end time of the last spoken token before them.
+
+    When that token's sound stops (`said`, Kokoro's), not when the next word
+    starts: the worker pads its pause after that word, so the next word's
+    start is the far end of the silence.
+    """
+    said = said or {}
     by_token = {c["token"]: c for c in clozes}
     running = 0
     for spot in placed:
         span = window.get(spot.index)
         if span:
-            running = span[1]
+            stop = said.get(spot.index)
+            running = span[1] if stop is None else max(span[0],
+                                                       min(span[1], stop))
             continue
         cloze = by_token.get(spot.index)
         if cloze and cloze["end_ms"] == 0:

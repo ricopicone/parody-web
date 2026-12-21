@@ -175,16 +175,17 @@ def pause_plan(marks: list, positions, at_least_ms: int = PAUSE_MS) -> tuple:
     resuming began mid-word. `positions` are the words to pause after
     (`generate.pause_positions`, queued as `pauses`).
 
-    The silence goes where the word's sound stops — or, if it has no `end`,
-    where the next word begins, which is where the box then holds — and is
-    only what the gap already there lacks: Kokoro's own pause at a full stop
-    counts. Prosody is untouched; the voice simply waits.
+    The silence goes where the word's sound stops — or, if Kokoro left it
+    untimed, where the next word began — and is only what the gap already
+    there lacks: Kokoro's own pause at a full stop counts. Prosody is
+    untouched; the voice simply waits.
 
     Returns (insertions, marks): [(ms into the UNPADDED audio, ms of silence)]
     ascending, for `splice_silence`; and a copy of `marks` with every later
-    word moved by the silence before it. Byte offsets do not move, and the
-    paused word keeps its `end`, so the hold still falls where the answer
-    stops — now at the start of the silence.
+    word moved by the silence before it. Byte offsets do not move. The paused
+    word keeps its `end`, or is given one at the cut, because the box holds a
+    blank at its last word's `end` and otherwise at the next word's start —
+    which is now the far end of the silence, the onset this exists to avoid.
     """
     out = [dict(mark) for mark in marks]
     insertions = []
@@ -195,6 +196,7 @@ def pause_plan(marks: list, positions, at_least_ms: int = PAUSE_MS) -> tuple:
         if add <= 0:
             continue
         insertions.append((cut, add))
+        out[p].setdefault("end", cut)
         for mark in out[p + 1:]:
             mark["time"] += add
             if "end" in mark:

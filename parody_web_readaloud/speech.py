@@ -209,7 +209,8 @@ def text_hyphens(latex):
     """`latex` with every hyphen in a text-mode group made a word break.
 
     Only for what is SPOKEN: what is drawn keeps its hyphen. A group holding
-    maths (`$`) is left alone, since a hyphen there may be a minus.
+    maths (`$`, `\\(`, `\\[`) is left alone, since a hyphen there may be a
+    minus: \\text{for \\(n-1\\) steps} is "for n minus 1 steps".
     """
     if not latex or "-" not in latex:
         return latex
@@ -218,7 +219,7 @@ def text_hyphens(latex):
         if command.start() < at:
             continue                    # inside a group already copied
         inner, end = _braced(latex, command.end())
-        if "-" in inner and "$" not in inner:
+        if "-" in inner and not any(m in inner for m in ("$", "\\(", "\\[")):
             words = _unit_words(inner)
             inner = words if words is not None else inner.replace("-", " ")
         out.append(latex[at:command.end()] + "{" + inner + "}")
